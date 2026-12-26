@@ -2,7 +2,7 @@
 
 차기작에 즉시 투입 가능한 **AI-Native Rust 3D 게임 엔진 & MCP 리소스 제작 파이프라인** 워크스페이스입니다.
 
-`RustEngine3D`(~6.7만 줄)와 `StoneAge`(~17.5만 줄)에 축적된 핵심 자산을 선별 이식하되, `static mut` 전역 포인터·라이프타임(`'a`) 전염·GPU-로직 결합을 제거하고 **9-크레이트 도메인 통합 + 리소스 제작 3원화 + 웹 브라우저 `Data Atlas` + Zero-Step 자동 핫리로드 + MCP 닫힌 루프**로 재설계했습니다.
+`RustEngine3D`(~6.7만 줄)와 `StoneAge`(~17.5만 줄)에 축적된 핵심 자산을 선별 이식하되, `static mut` 전역 포인터·라이프타임(`'a`) 전염·GPU-로직 결합을 제거하고 **엔진 9-크레이트(+ `game_next`) 도메인 통합 + 리소스 제작 3원화 + 웹 브라우저 `Data Atlas` + Zero-Step 자동 핫리로드 + MCP 닫힌 루프**로 재설계했습니다.
 
 > **업스트림 동기화 원칙:** `RustEngine3D`와 `StoneAge`는 계속 변경되므로, 기능을 옮겨올 때마다 [AGENTS.md](AGENTS.md)의 **Pre-Port Upstream Re-Audit 게이트**에 따라 최신 커밋을 재분석하고 설계/구현 계획 문서를 먼저 갱신합니다. (기준선 `2026-12-27`: `RustEngine3D @ aa6dab0`, `StoneAge @ 3b7015cf`)
 
@@ -10,14 +10,14 @@
 
 - **리소스 제작 3원화 (`ADR-006`):**
   - **Blender 5.3 (`blender_addon_v2` + Live-Link):** `mesh`, `model`, `effect(fx)`, `game_scene`, `scenario`
-  - **스키마 텍스트 + 웹 브라우저 `Data Atlas`:** `data.blend`를 폐지한 순수 JSON/TOML `game_data`, `.matinst`, 하이브리드 `.bank`(Foley + `.scd`), `l10n`, 태그 카탈로그 (`tools/visualize_data.py` / `engine_cli atlas`)
+  - **스키마 텍스트 + 2D + 웹 브라우저 `Data Atlas`:** `data.blend`를 폐지한 순수 JSON/TOML `game_data`, `.matinst`, 하이브리드 `.bank`(Foley + `.scd`), `l10n`, 태그 카탈로그, 2D 스프라이트/타일맵 (`tools/visualize_data.py` / `engine_cli atlas`)
   - **선언형 UI:** 검증된 `SlotMap` 2-Pass 코드/데이터 레이아웃 + Python 프로시저럴 텍스처 스크립트 유지
 - **Dual Closed-Loop & 조기 핫리로드:** `engine_pipeline` + 파일 감시 자동 증분 쿠킹(`0.1~0.3s`) + `engine_runtime::bridge` 라이브 핫리로드 및 `sim-balance` 밸런스 리포트로 빠른 이터레이션을 보장합니다.
 - **Zero Lifetime Infection & `#![forbid(unsafe_code)]`:** 모든 참조는 강타입 Generational Handle(`Handle<T>`, `EntityId`, `WidgetId`)과 128-bit BLAKE3 `AssetGuid`로 통일합니다.
 - **Hybrid SimWorld & 결정론 멀티스레딩 (`ADR-004`, `ADR-008`):** `hecs` + `Typed World Resources` + `SlotMap` + `Sim/Cosmetic` 분리 구조와 `Sim ↔ RenderFramePacket ↔ Render` 2-Frame Ring 및 `rayon` Read-Only Gather-Apply 패턴으로 결정론(`BLAKE3`)과 병렬 성능을 동시 확보합니다.
 - **Native-First 보안 스트리밍 & 멀티플레이 경계 (`ADR-007`):** Vulkan 1.3(`ash`) 기반 `VirtualAssetIo`(`rustls` TLS 1.3 + `ed25519` 서명 + `BLAKE3` 검증 + Data-Only 디코더)로 런타임 다운로드·스트리밍·업로드를 안전하게 지원하며, `(Tick, PlayerId, InputFrame)` 경계로 `quinn`/`renet`/`ggrs` 멀티플레이를 수용합니다.
 - **현대적 `Clustered Forward+` & 다장르 대응 (`ADR-008`):** `Hi-Z Thin Prepass + GPU-Driven Clustered Forward+`, Froxel Volumetrics, `Camera-Relative Rendering`, 6-DoF 쿼터니언 회전, 2D `SpriteBatch`/`TileChunk`로 `RPG/FPS/RTS/2D/Flight` 장르를 모두 수용합니다.
-- **Universal SPIR-V Pipeline (`ADR-002`):** 신규 셰이더는 **Slang(`slangc`)**, 기존 검증된 `StoneAge` `.glsl` 셰이더(150개)는 **`glslangValidator`**로 병행 컴파일해 동일한 `spirq` 리플렉션 검증을 통과시킵니다.
+- **Universal SPIR-V Pipeline (`ADR-002`):** 신규/월드 서피스 셰이더는 **Slang(`slangc`)**, 패스 독립형 Compute/LUT/PostFX `StoneAge` `.glsl` 셰이더는 **`glslangValidator`**로 병행 컴파일해 동일한 `spirq` 리플렉션 검증을 통과시킵니다.
 - **Pure-Rust Hybrid Audio (`ADR-003`):** `kira`/`cpal` 3D 믹서 + 실음원 Foley 레이어 & SuperCollider `.scd` NRT 합성 레이어.
 
 ## 문서

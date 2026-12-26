@@ -1,6 +1,6 @@
 # ubuntunux-engine 상세 구현 계획서 (v2.1)
 
-본 문서는 [ARCHITECTURE.md](ARCHITECTURE.md)의 **9-크레이트 토폴로지 · 리소스 제작 3원화 · 웹 `Data Atlas` · 네이티브 보안 스트리밍(`VirtualAssetIo`) · `Hybrid SimWorld` · `Clustered Forward+` · 다장르 규약**을 **Tracer Bullet + Always-Green** 전략으로 구현하기 위한 단계별 실행 계획과 자동화 완료 검증 게이트(Exit Gate)를 정의합니다.
+본 문서는 [ARCHITECTURE.md](ARCHITECTURE.md)의 **엔진 9-크레이트(+ `game_next`) 토폴로지 · 리소스 제작 3원화 · 웹 `Data Atlas` · 네이티브 보안 스트리밍(`VirtualAssetIo`) · `Hybrid SimWorld` · `Clustered Forward+` · 다장르 규약**을 **Tracer Bullet + Always-Green** 전략으로 구현하기 위한 단계별 실행 계획과 자동화 완료 검증 게이트(Exit Gate)를 정의합니다.
 
 ---
 
@@ -55,9 +55,9 @@ flowchart LR
 - **목표:** 스왑체인/창 없이 `StoneAge`의 실제 정적 `.gltf` 메쉬 1개와 `.dds` 텍스처 1장을 SPIR-V 리플렉션 파이프라인 + Vulkan 1.3(`DynamicRendering` + `Synchronization2`)으로 오프스크린 렌더링하여 PNG와 GPU 타임스탬프 JSON을 뽑습니다.
 - **작업 목록:**
   1. **Slang 툴체인 세팅 (`ADR-002`):** 공식 `slangc` 릴리스 바이너리 고정 설치 및 `SLANGC` / `glslangValidator` 버전 체크.
-  2. **`crates/engine_pipeline` (최소 `cook_shd`):** `*.slang`(`slangc`)과 기존 `*.glsl`(`glslangValidator`) **양쪽 모두** SPIR-V로 컴파일하고 `spirq` 리플렉션으로 PushConstant(`≤ 128B`), `mat3` 16B 정렬, 디스크립터 바인딩 테이블을 자동 검증.
-  3. **`shaders/` (초기):** `slang/common/camera.slang`, `slang/passes/static_pbr.slang` (+ 기존 GLSL 호환 샘플 1종 검증) — **첫 셰이더부터 `Camera-Relative Rendering`(`world_pos - camera_pos`) 적용**.
-  4. **`crates/engine_render` (최소 `rhi`, `rhi_vk`):** Swapchain 없는 헤드리스 Vulkan 1.3 인스턴스/디바이스(RTX 4080 SUPER 등 Discrete GPU 우선 + VVL 활성), `DynamicRendering` + `Synchronization2` 단일 컬러/뎁스 오프스크린 타겟, `GpuProfiler` 타임스탬프, PNG readback. **직접 `std::fs` 호출 대신 `VirtualAssetIo`(`LocalFs` 초기 구현) 경유.**
+  2. **`crates/engine_pipeline` (최소 `cook_shd`):** 신규/서피스 `*.slang`(`slangc`)과 패스 독립형 Compute/LUT/PostFX `*.glsl`(`glslangValidator`) **양쪽 모두** SPIR-V로 컴파일하고 `spirq` 리플렉션으로 PushConstant(`≤ 128B`), `mat3` 16B 정렬, 디스크립터 바인딩 테이블을 자동 검증.
+  3. **`shaders/` (초기):** `slang/common/camera.slang`, `slang/passes/static_pbr.slang` (+ Compute/PostFX GLSL 호환 샘플 1종 검증) — **CPU(`extract_render_packet`)에서 `f64`/청크 차이로 계산된 `camera_relative_matrix`를 받는 `Camera-Relative Rendering` 첫 셰이더부터 적용**.
+  4. **`crates/engine_render` (최소 `rhi`, `rhi_vk`):** Swapchain 없는 헤드리스 Vulkan 1.3 인스턴스/디바이스(RTX 4080 SUPER 등 Discrete GPU 우선 + VVL 활성), `DynamicRendering` + `Synchronization2` 단일 컬러/뎁스 오프스크린 타겟, `GpuProfiler` 타임스탬프, PNG readback. **의존성 역전으로 하위 경계에 `VirtualAssetIo` 트레이트를 정의하고 CLI가 `LocalFsProvider`를 주입 (직접 `std::fs` 호출 금지).**
   5. **`engine_cli offscreen-shot`:** `SimWorld` → `RenderFramePacket` → `engine_render` 연결 및 PNG + `telemetry.json` 출력.
 - **완료 검증 게이트 (Exit Gate):**
   - `engine_cli offscreen-shot`이 `StoneAge` 실제 `.gltf` + `.dds` 1종을 1초 이내 정상 PNG + `gpu_ms` `telemetry.json`으로 출력 (PNG 시각 확인 포함)
@@ -70,12 +70,12 @@ flowchart LR
 - **목표:** 대량 이식 전에 에셋 DB/쿠커/MCP 서버, **사람이 브라우저로 확인하는 `Data Atlas`**, 그리고 **파일 저장 즉시 반영되는 Auto-Cook Watcher + 최소 `winit` 프리뷰 핫리로드**를 먼저 개통합니다.
 - **작업 목록:**
   1. **`engine_pipeline::asset_db`:** `BLAKE3` 기반 `asset_manifest.json`(+ **`ed25519` 서명 포맷 및 Content-Addressed 캐시 규격**), 태그 카탈로그(실측 치수·삼각형·본·콜리전·VRAM 자동 기록), 다단계 역참조 DAG, `--impact` 드라이런 및 롤백.
-  2. **`engine_runtime::vfs` (`VirtualAssetIo`):** `LocalFs` / `PakChunk` / **`HttpCdnStreamCache`(`rustls` TLS 1.3 + `ed25519` + `BLAKE3` 검증 + Data-Only 크기 한도 + LRU)** 추상화 및 내장 Placeholder(1×1 색상·바운딩 프록시·무음) 스왑.
-  2. **`engine_pipeline::cook_tex`:** PBR 알베도/노멀 물리 범위 감사기 + `ORM` 채널 패커(`*.pack.json`) + `BC7`/`BC5`/`BC4`/`RGBA8` DDS 쿠킹 + VRAM 전/후 리포트.
-  3. **`engine_pipeline::cook_audio`:** WAV/OGG 디코더 + **하이브리드 레이어 `.bank` 스키마(`Transient Foley` + `SuperCollider .scd` NRT `sclang` 합성 레이어)** + 음향 텔레메트리(`integrated_lufs`, `true_peak_dbtp`, `crest_factor_db`, `dc_offset`, 3대역 에너지 비율, 루프 Zero-Crossing 클릭 오차) + 목표 라우드니스/스펙트럼 정규화 & Ogg/Opus 쿠킹.
-  4. **`engine_cli mcp-asset`:** stdio MCP 프로토콜로 `asset.search`, `asset.impact_dry_run`, `asset.rollback`, `texture.inspect_and_cook`, `audio.analyze_and_cook`, `shader.verify` 노출.
-  5. **웹 브라우저 `Data Atlas` (`tools/visualize_data.py` + `engine_cli atlas`):** 서버리스 정적 HTML 및 로컬 웹 서버 양쪽을 지원하며 ① 에셋 갤러리·역참조 DAG, ② `game_data` 아키타입 상속 트리·테이블·레시피/테크/스토리렛 그래프·AI 커브 플롯, ③ 오디오 `<audio>` 청음기·파형/루프 경계·스펙트럼/LUFS 게이지, ④ EN/KR 로컬라이제이션 대조표 및 `Diagnostic` 보드 제공.
-  6. **조기 개발 루프 (`engine_runtime` 최소판):** 최소 `winit` 프리뷰 창 + **`watcher`(파일 감시 `0.1~0.3s` `BLAKE3` 증분 자동 쿠킹)** + **`bridge` 최소판**(실행 중 `.dds`/`.spirv`/`.data`/`.bank` 무중단 핫리로드).
+  2. **`engine_runtime::vfs` (`VirtualAssetIo` 구현체):** `LocalFsProvider` / `PakChunkProvider` / **`HttpCdnStreamCache`(`rustls` TLS 1.3 + `ed25519` + `BLAKE3` 검증 + Data-Only 크기 한도 + LRU)** 구현 및 내장 Placeholder(1×1 색상·바운딩 프록시·무음) 스왑.
+  3. **`engine_pipeline::cook_tex`:** PBR 알베도/노멀 물리 범위 감사기 + `ORM` 채널 패커(`*.pack.json`) + `BC7`/`BC5`/`BC4`/`RGBA8` DDS 쿠킹 + VRAM 전/후 리포트.
+  4. **`engine_pipeline::cook_audio`:** WAV/OGG 디코더 + **하이브리드 레이어 `.bank` 스키마(`Transient Foley` + `SuperCollider .scd` NRT `sclang` 합성 레이어)** + 음향 텔레메트리(`integrated_lufs`, `true_peak_dbtp`, `crest_factor_db`, `dc_offset`, 3대역 에너지 비율, 루프 Zero-Crossing 클릭 오차) + 목표 라우드니스/스펙트럼 정규화 & Ogg/Opus 쿠킹.
+  5. **`engine_cli mcp-asset`:** stdio MCP 프로토콜로 `asset.search`, `asset.impact_dry_run`, `asset.rollback`, `texture.inspect_and_cook`, `audio.analyze_and_cook`, `shader.verify` 노출.
+  6. **웹 브라우저 `Data Atlas` (`tools/visualize_data.py` + `engine_cli atlas`):** 서버리스 정적 HTML 및 로컬 웹 서버 양쪽을 지원하며 ① 에셋 갤러리·역참조 DAG, ② `game_data` 아키타입 상속 트리·테이블·레시피/테크/스토리렛 그래프·AI 커브 플롯·2D 스프라이트/타일 프리뷰, ③ 오디오 `<audio>` 청음기·파형/루프 경계·스펙트럼/LUFS 게이지, ④ EN/KR 로컬라이제이션 대조표 및 `Diagnostic` 보드 제공.
+  7. **조기 개발 루프 (`engine_runtime` 최소판):** 최소 `winit` 프리뷰 창 + **`watcher`(파일 감시 `0.1~0.3s` `BLAKE3` 증분 자동 쿠킹)** + **`bridge` 최소판**(실행 중 `.dds`/`.spirv`/`.data`/`.bank` 무중단 핫리로드).
 - **완료 검증 게이트 (Exit Gate):**
   - `StoneAge/resources/` 전체 에셋 스캔·역참조 쿼리·셰이더 리플렉션이 1초대 완료
   - MCP 도구 호출로 텍스처 쿠킹·하이브리드 오디오 분석 JSON 수신 성공
