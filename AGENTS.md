@@ -39,7 +39,7 @@
 2. **실행 / 플레이 테스트 (Phase-Appropriate Playtest)**
    - 단위 테스트 통과만으로 끝내지 않고, 현재 Phase에 맞는 실제 실행/플레이 테스트를 수행하여 의도대로 동작하는지 결과물을 직접 확인합니다.
    - **Phase 0-A (Headless Kernel / CLI):** `engine_cli` 종단 실행 (`dump-schemas --out-dir`, `headless-sim --commands-file ... --verify-determinism --dump-frame-packet`, `inspect-fixtures`)으로 스키마 파일, 보간 행렬/AABB, `BLAKE3` 해시 검증.
-   - **Phase 0-B ~ Phase 4 (Offscreen Renderer / MCP Resource Factory):** 실제 `StoneAge` 픽스처로 `engine_cli offscreen-shot` 또는 `mcp-asset`을 실행하고, 생성된 PNG를 시각적으로 확인하며 Vulkan Validation Layer 에러 0건 및 GPU/오디오/텍스처 JSON 텔레메트리를 확인.
+   - **Phase 0-B ~ Phase 4 (Offscreen Renderer / MCP Resource Factory / Data Atlas):** 실제 `StoneAge` 픽스처로 `engine_cli offscreen-shot` 또는 `mcp-asset`을 실행하고, 생성된 PNG를 시각적으로 확인하며 Vulkan Validation Layer 에러 0건 및 GPU/오디오/텍스처 JSON 텔레메트리를 확인. Phase 1+에서 비-Blender 데이터/파이프라인 변경 시 `engine_cli atlas` / `tools/visualize_data.py` 웹 `Data Atlas` 출력도 함께 검증.
    - **Phase 5+ (Interactive Runtime):** 인터랙티브 실행(윈도우/입력/오디오/UI/라이브 `engine_bridge` 핫리로드) 또는 자동화 시나리오 플레이 테스트로 실사용 흐름을 검증.
    - 임시 테스트 스크립트/출력 파일은 저장소 밖(`/tmp` 등)에 생성하고 검증 후 반드시 정리합니다.
 3. **Git 커밋 & 커밋 로그 작성 (Commit & Commit Log)**
@@ -57,15 +57,16 @@
 2. **World-as-Value & Strict Sim/IO Split:** Layer 0(`core_*`), Layer 1(`sim_world`, `kit_*`)는 GPU/윈도우/오디오/파일시스템/OS 시계 의존성 0%. `clippy.toml`의 금지 메서드(`Instant::now`, `SystemTime::now`) 준수.
 3. **CPU-First Spatial Authority:** GPU `CaptureHeightMap` 의존 없이 오프라인 `.hfield` + `CollisionBVH` 사이드카로 헤드리스 공간 질의 보장.
 4. **Unified Command/Query Bus & Code-First Schema:** `core_schema`의 `EngineCommand`/`EngineQuery`/`Diagnostic`/`RenderFramePacket`을 단일 진실 원천으로 유지 (`schemars::JsonSchema`).
-5. **Declarative RenderGraph & Slang-First Shaders:** Vulkan 1.3(`DynamicRendering`, `Synchronization2`, Bindless) + `slangc` → SPIR-V + `spirq` 리플렉션(`push_constant ≤ 128B`, `mat3` 16B 정렬 검증).
-6. **Small-File (`≤ 600 LOC`) & 4-Layer DAG:** 단일 `.rs` 파일 600줄 이하 유지, `Layer 0 → Layer 1 → Layer 2 → Layer 3` 단방향 의존성만 허용.
+5. **Declarative RenderGraph & Universal SPIR-V (Slang-First + Legacy GLSL):** Vulkan 1.3(`DynamicRendering`, `Synchronization2`, Bindless) 런타임은 SPIR-V + `spirq` 리플렉션만 소비하며(`push_constant ≤ 128B`, `mat3` 16B 정렬 검증), 신규 셰이더는 `slangc`, 기존 검증된 `StoneAge` `.glsl` 셰이더는 `glslangValidator`로 병행 컴파일합니다.
+6. **Small-File (`≤ 600 LOC`) & Cohesive 9-Crate 4-Layer DAG:** 단일 `.rs` 파일 600줄 이하를 유지하되, 과분할을 피해 9개 도메인 크레이트(`core_*`, `sim_world`, `sim_kits`, `engine_render`, `engine_runtime`, `engine_pipeline`, `engine_cli`, `game_next`)의 단방향 의존성만 허용합니다.
 
 ---
 
 ## 3. 확정 ADR 포인터
 
 - **ADR-001:** 독립 저장소 + `/mnt/Workspace/StoneAge/resources` **읽기 전용** 픽스처 마운트 (절대 `StoneAge`에 쓰기 금지)
-- **ADR-002:** Slang-first 셰이더 파이프라인 (`*.slang` → `slangc` → SPIR-V + `spirq`)
-- **ADR-003:** 순수 Rust 오디오 스택 (`kira`/`cpal` 3D 믹서, `SDL2_mixer` 미사용)
+- **ADR-002:** SPIR-V 단일 백엔드 + Slang-first(`slangc`) / 기존 GLSL(`glslangValidator`) 병행 인제스트 + `spirq` 리플렉션
+- **ADR-003:** 순수 Rust 오디오 스택 (`kira`/`cpal` 3D 믹서) + 하이브리드 `.bank`(실음원 Foley + SuperCollider `.scd` NRT 합성)
 - **ADR-004:** `hecs` + `slotmap` + `BTreeMap` `ComponentRegistry` 결정론적 `SimWorld`
 - **ADR-005:** AI 주도 구현·검증 + 마일스톤 아키텍처 브리핑 & 리뷰
+- **ADR-006:** 리소스 제작 3원화(Blender: `mesh`/`model`/`effect(fx)`/`game_scene`/`scenario`, 스키마 텍스트 + 웹 브라우저 `Data Atlas`: 비공간 `game_data`/메타데이터, 선언형 `SlotMap` + Python 스크립트: UI) 및 9-크레이트 통합 토폴로지
