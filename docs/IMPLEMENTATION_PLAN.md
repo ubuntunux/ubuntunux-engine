@@ -1,6 +1,6 @@
-# ubuntunux-engine 상세 구현 계획서 (v2.2)
+# ubuntunux-engine 상세 구현 계획서 (v2.3)
 
-본 문서는 [ARCHITECTURE.md](ARCHITECTURE.md)의 **엔진 9-크레이트(+ `game_next`) · 리소스 제작 3원화 · 웹 `Data Atlas` · 런타임 플러그인/핫스왑(`ADR-009`) · 3계층 스트리밍 캐시/4-Lane 로딩/무튀김 LOD(`ADR-010`) · `StoneAge` 진화형 NPC AI 6대 서브시스템**을 **Tracer Bullet + Always-Green** 전략으로 구현하기 위한 단계별 실행 계획과 완료 검증 게이트를 정의합니다.
+본 문서는 [ARCHITECTURE.md](ARCHITECTURE.md)의 **엔진 9-크레이트(+ `game_next`) · 리소스 제작 3원화 · 웹 `Data Atlas` · 런타임 플러그인/핫스왑(`ADR-009`) · 3계층 스트리밍 캐시/4-Lane 로딩/무튀김 LOD(`ADR-010`) · `StoneAge` 진화형 NPC AI 6대 서브시스템 · AI 자가 플레이/감각·재미 텔레메트리/시간 여행 디버깅(`ADR-011`)**을 **Tracer Bullet + Always-Green** 전략으로 구현하기 위한 단계별 실행 계획과 완료 검증 게이트를 정의합니다.
 
 ---
 
@@ -58,9 +58,9 @@ flowchart LR
   2. **`crates/engine_pipeline` (최소 `cook_shd`):** 신규/서피스 `*.slang`(`slangc`)과 패스 독립형 Compute/LUT/PostFX `*.glsl`(`glslangValidator`) **양쪽 모두** SPIR-V로 컴파일하고 `spirq` 리플렉션으로 PushConstant(`≤ 128B`), `mat3` 16B 정렬, 디스크립터 바인딩 테이블을 자동 검증.
   3. **`shaders/` (초기):** `slang/common/camera.slang`, `slang/passes/static_pbr.slang` (+ Compute/PostFX GLSL 호환 샘플 1종 검증) — **CPU(`extract_render_packet`)에서 `f64`/청크 차이로 계산된 `camera_relative_matrix`를 받는 `Camera-Relative Rendering` 첫 셰이더부터 적용**.
   4. **`crates/engine_render` (최소 `rhi`, `rhi_vk`):** Swapchain 없는 헤드리스 Vulkan 1.3 인스턴스/디바이스(RTX 4080 SUPER 등 Discrete GPU 우선 + VVL 활성), `DynamicRendering` + `Synchronization2` 단일 컬러/뎁스 오프스크린 타겟, `GpuProfiler` 타임스탬프, PNG readback. **의존성 역전으로 하위 경계에 `VirtualAssetIo` 트레이트를 정의하고 CLI가 `LocalFsProvider`를 주입 (직접 `std::fs` 호출 금지).**
-  5. **`engine_cli offscreen-shot`:** `SimWorld` → `RenderFramePacket` → `engine_render` 연결 및 PNG + `telemetry.json` 출력.
+  5. **`engine_cli offscreen-shot`:** `SimWorld` → `RenderFramePacket` → `engine_render` 연결, **2D 스크린 바운딩 박스 ↔ `EntityId` 역매핑 JSON**, PNG + `telemetry.json` 출력 및 **`sim_world` 초기 `FlightRecorder` 이벤트 링버퍼 훅** 연결.
 - **완료 검증 게이트 (Exit Gate):**
-  - `engine_cli offscreen-shot`이 `StoneAge` 실제 `.gltf` + `.dds` 1종을 1초 이내 정상 PNG + `gpu_ms` `telemetry.json`으로 출력 (PNG 시각 확인 포함)
+  - `engine_cli offscreen-shot`이 `StoneAge` 실제 `.gltf` + `.dds` 1종을 1초 이내 정상 PNG + 2D `EntityId` BBox JSON + `gpu_ms` `telemetry.json`으로 출력 (PNG 시각 확인 포함)
   - Slang/GLSL 듀얼 SPIR-V 리플렉션 통과 및 Vulkan Validation Layer 에러/경고 **0건**
 
 ---
@@ -74,8 +74,8 @@ flowchart LR
   3. **`engine_pipeline::cook_tex`:** PBR 알베도/노멀 물리 범위 감사기 + `ORM` 채널 패커(`*.pack.json`) + **`Mip-Tail-First` `BC7`/`BC5`/`BC4`/`RGBA8` DDS 쿠킹(`≤ 64×64` 기본 내장 테일)** + VRAM 전/후 리포트.
   4. **`engine_pipeline::cook_audio`:** WAV/OGG 디코더 + **하이브리드 레이어 `.bank` 스키마(`Transient Foley` + `SuperCollider .scd` NRT `sclang` 합성 레이어)** + 음향 텔레메트리(`integrated_lufs`, `true_peak_dbtp`, `crest_factor_db`, `dc_offset`, 3대역 에너지 비율, 루프 Zero-Crossing 클릭 오차) + 목표 라우드니스/스펙트럼 정규화 & Ogg/Opus 쿠킹.
   5. **`engine_cli mcp-asset`:** stdio MCP 프로토콜로 `asset.search`, `asset.impact_dry_run`, `asset.rollback`, `texture.inspect_and_cook`, `audio.analyze_and_cook`, `shader.verify` 노출.
-  6. **웹 브라우저 `Data Atlas` (`tools/visualize_data.py` + `engine_cli atlas`):** 서버리스 정적 HTML 및 로컬 웹 서버 양쪽을 지원하며 ① 에셋 갤러리·역참조 DAG, ② `game_data` 아키타입 상속 트리·테이블·레시피/테크/스토리렛 그래프·AI 커브/시냅스/`AffectDrive`/`Volition` 인스펙터·2D 스프라이트/타일 프리뷰, ③ 오디오 `<audio>` 청음기·파형/루프 경계·스펙트럼/LUFS 게이지, ④ EN/KR 로컬라이제이션 대조표 및 `Diagnostic` 보드 제공.
-  7. **조기 개발 루프 (`engine_runtime` 최소판):** 최소 `winit` 프리뷰 창 + **`watcher`(파일 감시 `0.1~0.3s` `BLAKE3` 증분 자동 쿠킹)** + **`bridge` 최소판**(실행 중 `.dds`/`.spirv`/`.data`/`.bank` 무중단 핫리로드).
+  6. **웹 브라우저 `Data Atlas` (`tools/visualize_data.py` + `engine_cli atlas`):** 서버리스 정적 HTML 및 로컬 웹 서버 양쪽을 지원하며 ① 에셋 갤러리·역참조 DAG, ② `game_data` 아키타입 상속 트리·테이블·레시피/테크/스토리렛 그래프·AI 커브/시냅스/`AffectDrive`/`Volition` 인스펙터·2D 스프라이트/타일 프리뷰, ③ 오디오 `<audio>` 청음기·파형/루프 경계·스펙트럼/LUFS 게이지, ④ EN/KR 로컬라이제이션·`Diagnostic` 보드 및 **`FlightRecorder` / `Game-Feel` / `Tension Wave` / `TemporalFilmstrip` 뷰어** 제공.
+  7. **조기 개발 루프 & 시간축 시각 캡처 (`engine_runtime` 최소판 + `engine_cli capture-filmstrip`):** 최소 `winit` 프리뷰 창 + **`watcher`(파일 감시 `0.1~0.3s` `BLAKE3` 증분 자동 쿠킹)** + **`bridge` 최소판**(실행 중 `.dds`/`.spirv`/`.data`/`.bank` 무중단 핫리로드) + **`3×4` 연속 프레임 필름스트립 PNG(틱/입력/속도/히트박스 오버레이 & 디버그 AOV 뷰)**.
 - **완료 검증 게이트 (Exit Gate):**
   - `StoneAge/resources/` 전체 에셋 스캔·역참조 쿼리·셰이더 리플렉션이 1초대 완료
   - MCP 도구 호출로 텍스처 쿠킹·하이브리드 오디오 분석 JSON 수신 성공
@@ -102,9 +102,12 @@ flowchart LR
      - `mind` + `storylet` + `somatic`: 전역 `NpcMind`(`OffMapSimState`, 상처/흉터 외형 각인, 소지품 인계), 밸런스 페이싱 `StoryletDirector`(`AmbientBeat` 핸드오프 vs `ScenarioEpisode`), 전방 FOV 시선/`SplitFaceExpression`/상체 표현/무대사 `?` vs `!` 말풍선 가드.
   6. `scenario` & `coop`: 타임라인·트랙·`ControlMode` 격리 및 다자간 동기화 액션 상태 머신.
   7. **`engine_cli sim-balance`:** 아키타입 상속 순수 텍스트 `game_data`를 읽어 1,000회 병렬 전투/생존/경제 시뮬레이션(TTK, 승률, 자원 고갈 시점)을 0.1~1초 내 JSON 리포트로 출력하고 `Data Atlas` 차트와 연동.
+  8. **AI 시간 여행 디버거 & 감각/재미 검증 (`ADR-011` 조기 개통):**
+     - `engine_cli replay-debug`: `FlightRecorder` 자동 최소 재현 번들(`WorldSnapshot + InputFrames`) 로드 및 지정 틱 구간 1틱 단위 컴포넌트 Diff 조회.
+     - `sim_kits::playtest_eval`: **`LocomotionFeelReport`(입력 지연 틱·코요테/버퍼·`foot_skate_cm_per_sec`·카메라 각속도 스파이크)**, **`ImpactSyncReport`(히트↔히트스톱↔사운드↔VFX↔임펄스 `±16~33ms` 동기화 검증)**, **`PersonaPlaytestBot` 4종(`Novice`/`Aggressive`/`Explorer`/`Optimizer`) + `FunProxyReport`(`Action Entropy`, `Tension Wave`, `offscreen_hit_rate`, 스턴락, `dead_walk_sec`)**.
 - **완료 검증 게이트 (Exit Gate):**
   - `cargo test --workspace` (GPU 0%)에서 NPC 50명 × 100,000틱 결정론적 시뮬레이션이 동일 시드에서 바이트 단위 동일 `BLAKE3` 해시 출력
-  - `sim-balance` 결과가 `Data Atlas` 밸런스 차트에 정상 시각화됨
+  - `sim-balance`, `replay-debug`(의도적 버그 1건 1틱 Diff 재현), `PersonaPlaytestBot` `FunProxyReport` 결과가 `Data Atlas`에 정상 시각화됨
 
 ---
 
@@ -144,7 +147,7 @@ flowchart LR
   1. `sim_kits::ui_core` + `engine_render::font`: `SlotMap` 2-Pass 레이아웃, **둥근 부모 렌더 영역 마스크 보존**, 3/9-Slice, 게임패드/마우스 포커스, `query.ui_tree` JSON 덤프, **`swash` 기반 한글 TTF 자동 감지 + 4× 슈퍼샘플 팽창/S-커브 LUT**, Python 프로시저럴 텍스처 스크립트 연동 유지.
   2. `engine_runtime::platform`: `winit` Swapchain 리사이즈/최소화 안전 복구, 커서 그랩 해제 훅, 멀티 게임패드 리바인딩, **`Sim ↔ Render` 2-Frame Ring 멀티스레딩 파이프라이닝 & Vulkan Dedicated Transfer Queue 무중단 스트리밍 스왑**.
   3. `engine_runtime::audio`: `kira`/`cpal` 3D 공간 오디오 런타임, 공간 인스턴스 업데이터, 버스 라우팅, 하이브리드 `.bank` 로더(`ADR-003`).
-  4. `engine_runtime::bridge`, `net` & `engine_cli`: **실입력 플레이테스트 자동화, 폴리싱 워치독, 스왑체인 PNG 캡처, 노-치트 시나리오 러너**, 및 선택형 **3rd-Party `quinn` QUIC / `renet` / `ggrs` 멀티플레이 & 보안 업로드 검증**.
+  4. `engine_runtime::bridge`, `net` & `engine_cli`: Phase 2에서 개통한 **페르소나 봇·`ImpactSync`/`LocomotionFeel`·`FlightRecorder` 워치독을 실입력/스왑체인/오디오/UI 풀 런타임에 승격 연결**(스왑체인 PNG 캡처, 노-치트 시나리오 러너), 및 선택형 **3rd-Party `quinn` QUIC / `renet` / `ggrs` 멀티플레이 & 보안 업로드 검증**.
 - **완료 검증 게이트 (Exit Gate):**
   - 실입력 시나리오 러너 + 워치독이 실행 중인 게임에서 이동/상호작용/UI/핫리로드/스왑체인 캡처를 크래시·VVL 경고 없이 통과
   - **4-Lane 스트리밍 스트레스 테스트** (고속 비행/텔레포트 셀 전환 시 Transfer 스톨 `0ms`, RAM 백프레셔/OOM 위반 `0건`, 바닥 낙하 `0건`, VVL 에러 `0건`) 통과

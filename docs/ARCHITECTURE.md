@@ -1,6 +1,6 @@
-# ubuntunux-engine 아키텍처 설계서 (v2.2)
+# ubuntunux-engine 아키텍처 설계서 (v2.3)
 
-본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(**ADR-001 ~ ADR-010**), **엔진 9개 도메인 크레이트 + 차기작 `game_next` 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, **런타임 플러그인/전략 핫스왑**, **3계층 스트리밍 캐시 · 4-Lane 로딩 · 무튀김(Zero-Pop) LOD**, **`StoneAge` 진화형 NPC AI 6대 서브시스템**을 정의합니다.
+본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(**ADR-001 ~ ADR-011**), **엔진 9개 도메인 크레이트 + 차기작 `game_next` 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, **런타임 플러그인/전략 핫스왑**, **3계층 스트리밍 캐시 · 4-Lane 로딩 · 무튀김(Zero-Pop) LOD**, **`StoneAge` 진화형 NPC AI 6대 서브시스템**, **AI 자가 플레이 · 감각/재미 텔레메트리 · 시간 여행 디버깅(`ADR-011`)**을 정의합니다.
 
 > **핵심 설계 대원칙: 이중 닫힌 루프 (Dual Closed-Loop)**
 > AI 에이전트가 코드와 에셋을 감으로 통째로 생성하지 않고, **① 리소스 제작·쿠킹·시각화 루프(`engine_cli mcp-asset` + `Data Atlas`)**와 **② 결정론적 시뮬레이션·렌더링 실행 루프(`engine_runtime::bridge` + Zero-Step Auto-Cook Watcher)** 양쪽 모두에서 **정량 검증 수치(JSON) + 시각/청각 지표 + Dry-run/롤백 안전장치**를 즉시 돌려받도록 설계합니다.
@@ -49,9 +49,9 @@ flowchart TD
     end
 
     subgraph Runtime["9-Crate Engine Workspace + game_next (Native-First)"]
-        SIM["Layer 1: Hybrid SimWorld & sim_kits\n(ECS + Typed Resources + SlotMap + Sim/Cosmetic Split)"]
+        SIM["Layer 1: Hybrid SimWorld & sim_kits\n(ECS + Typed Resources + FlightRecorder + Persona Bots)"]
         PKT["RenderFramePacket (2-Frame Ring, CPU Camera-Relative)"]
-        REND["Layer 2: engine_render\n(Vulkan 1.3, Hi-Z + Clustered Forward+, Volumetrics, 2D/3DGS)"]
+        REND["Layer 2: engine_render\n(Vulkan 1.3, Hi-Z + Clustered Forward+, Filmstrip/AOV/2D BBox)"]
         RT["Layer 2: engine_runtime\n(winit, Async VFS/rustls, kira/cpal, QUIC Net Adapter, Bridge)"]
         STUDIO["studio_web (Phase 6: Live WebSocket Sliders & A/B Evals)"]
     end
@@ -124,7 +124,7 @@ flowchart TD
 
 ---
 
-## 3. 확정 아키텍처 의사결정 기록 (ADR-001 ~ ADR-010)
+## 3. 확정 아키텍처 의사결정 기록 (ADR-001 ~ ADR-011)
 
 | ID | 주제 | 결정 사항 | 근거 및 영향 |
 | :--- | :--- | :--- | :--- |
@@ -138,6 +138,7 @@ flowchart TD
 | **ADR-008** | `Hybrid SimWorld` · 멀티스레딩 · 차세대 렌더 · 다장르 | **Hybrid SimWorld(`hecs` + `Typed Resources` + `SlotMap`)**, **3단 결정론 멀티스레딩(2-Frame Ring + `rayon` Gather-Apply + Async Transfer)**, **`Hi-Z Prepass + GPU-Driven Clustered Forward+` + Froxel Volumetrics**(+선택형 `3DGS`/`RayQuery`), **3계층 NPC AI**, **5장르(`RPG/FPS/RTS/2D/Flight`) 공통 규약** | 순수 ECS 과설계와 전통 G-Buffer 제약을 피하고, 대규모/비행 좌표 정밀도(`Camera-Relative`), 2D/반투명/스타일라이즈드 혼합, AI 업스케일러(Motion Vector/Jitter), 결정론 병렬성을 첫 셰이더/커널부터 보장 |
 | **ADR-009** | 확장성 & 런타임 동적 재구성 | **고정 페이즈 `SimPlugin`/`SimSchedule` + `BehaviorRegistry` 전략 핫스왑 + `RenderFeature` 선언형 그래프 노드 + 세대 캐시형 `TuningParam<T>`** (`dlopen` `.dll`/`.so` 핫로드 미채택) | Rust ABI 불안정·`TypeId` 붕괴·`unsafe` 위반·Data-Only 보안 침해 없이 런타임 시스템 ON/OFF, 이동/카메라/AI 전략 교체, 패스 재컴파일, 파라미터·SPIR-V 즉시 핫리로드 달성 |
 | **ADR-010** | 스트리밍 캐시 · 로딩 · 무튀김 LOD | **3계층 스트리밍 캐시(`L3 Disk CAS` ↔ `L2 RAM Epoch Queue` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`) + 4-Lane 로딩 스레드 + 무튀김 LOD(`SSE ±10%` 히스테리시스 + `STBN` 디더 크로스페이드 + `CDLOD` 모핑 + `meshopt` `LOD0..3`/`HLOD`/Octahedral Impostor)** | 다운로드 스트리밍 기반 오픈월드에서 프레임 드랍(`0ms`), 대역폭/OOM 폭주, 지형 낙하, LOD 팝핑·경계 깜빡임 원천 차단 |
+| **ADR-011** | AI 자가 플레이 · 감각/재미 검증 · 시간 여행 디버깅 | **Black-Box `FlightRecorder` + `replay-debug` 1틱 시간 여행 Diff + `TemporalFilmstrip`(`3×4` 연속 타일 PNG & 2D `EntityId` BBox JSON) + `Game-Feel Telemetry`(`ImpactSync ±16~33ms`, `foot_skate`) + `PersonaPlaytestBot`(`Action Entropy`, `Tension Wave`, 불합리함 검출)** | 정적 검증과 단일 스크린샷의 한계를 넘어 멀티모달 AI가 타이밍·손맛·페이싱·복잡 버그의 인과관계를 스스로 판독·디버깅·튜닝하도록 Phase 0-B~2부터 조기 내장 |
 
 ---
 
@@ -161,7 +162,7 @@ ubuntunux-engine/
 │   │   └── core_schema         # [구현 완료] EngineCommand, EngineQuery, Diagnostic, Tuning, RenderFramePacket (+ Phase 0-B: VirtualAssetIo 읽기 전용 트레이트 경계)
 │   │
 │   ├── [Layer 1: Pure Sim & Gameplay Kits — GPU/Window/Audio/IO 의존성 0%]
-│   │   ├── sim_world           # [구현 완료] Hybrid SimWorld 기반 + 향후 SimPlugin/SimSchedule, BehaviorRegistry, Typed Resources, RelationTable, InputFrame, Sim/Cosmetic 분리
+│   │   ├── sim_world           # [구현 완료] Hybrid SimWorld 기반 + 향후 SimPlugin/SimSchedule, BehaviorRegistry, FlightRecorder 링버퍼/리플레이 Diff, Typed Resources, RelationTable, InputFrame, Sim/Cosmetic 분리
 │   │   └── sim_kits            # [예정] 내부 모듈로 응집:
 │   │       ├── spatial         #   CPU HeightField(Hole Mask + LOD0 bilinear), Static/Dynamic BVH, ChunkCoord, WorldCellStreamer(안전 바닥 락)
 │   │       ├── physics         #   rapier3d 브릿지: 복합 회전 콜리전, 본-캡슐 히트박스, 더블버퍼 래그돌, 아이템 CCD
@@ -170,11 +171,13 @@ ubuntunux-engine/
 │   │       ├── agent_ai        #   StoneAge 진화형 NPC AI 6대 서브시스템(dna, synapse/LTP, self_monitor, volition, utility_scorer+play_pattern+wardrobe, mind+storylet+somatic)
 │   │       ├── scenario        #   Timeline, Track, 컷신/액터 ControlMode 격리
 │   │       ├── coop            #   다자간 동기화 액션 슬롯 & 포즈 핸드오버 상태 머신
+│   │       ├── playtest_eval   #   PersonaPlaytestBot(Novice/Aggressive/Explorer/Optimizer), FeelMetrics(ImpactSync/foot_skate), FunProxyReport(Entropy/Tension/Frustration)
 │   │       └── ui_core         #   SlotMap 2-Pass 위젯 트리, 둥근 부모 영역 마스크 보존, 포커스, 로컬라이제이션
 │   │
 │   ├── [Layer 2: Engine Render & Runtime Shell (Native-First)]
 │   │   ├── engine_render       # [예정] rhi / rhi_vk(Vulkan 1.3 DynamicRendering, Sync2, gpu-allocator VRAM 서브할당, Bindless, Async Transfer Queue, GpuProfiler)
 │   │   │                       #        render_graph(RenderFeature 플러그인, Camera-Relative, Hi-Z Prepass, GPU-Driven Clustered Forward+, SSE+STBN 디더/CDLOD/HLOD/Impostor, Motion Vector/Jitter),
+│   │   │                       #        capture(TemporalFilmstrip 3x4 시트, Debug AOV, 2D Screen-Space EntityId BBox JSON 역매핑),
 │   │   │                       #        passes/*(Froxel Volumetrics, DDGI-lite/GTAO, Master-Pose/소켓, SpriteBatch/TileChunk, 선택형 3DGS/RayQuery,
 │   │   │                       #                 온디맨드 RT/Mural, Emissive, PixelArt, Ocean, Atmosphere, Landscape, Grass, FX), font(한글 자동감지·4x dilation)
 │   │   └── engine_runtime      # [예정] vfs(VirtualAssetIo 구현체: L3 Disk CAS LZ4/BLAKE3 + L2 Epoch 우선순위/취소 큐 + Mip-Tail-First HTTP rustls/ed25519 + 4-Lane 로딩 & 보안 업로드),
@@ -186,7 +189,7 @@ ubuntunux-engine/
 │       ├── engine_pipeline     # [예정] asset_db(BLAKE3 manifest/ed25519 서명/태그/역참조 DAG), cook_3d(mesh.ingest_raw/meshopt LOD0..3/HLOD/Octahedral Impostor/.hfield),
 │       │                       #        cook_tex(PBR/ORM/Mip-Tail-First BCn DDS), cook_audio(Hybrid Foley+.scd NRT/LUFS/루프 분석),
 │       │                       #        cook_shd(Slang+Compute/PostFX GLSL->SPIR-V+spirq), atlas(Data Atlas JSON/HTML 생성기)
-│       ├── engine_cli          # [Phase 0-A 구현] dump-schemas / headless-sim / inspect-fixtures (+ 향후 offscreen-shot, mcp-asset, atlas, sim-balance)
+│       ├── engine_cli          # [Phase 0-A 구현] dump-schemas / headless-sim / inspect-fixtures (+ 향후 offscreen-shot, capture-filmstrip, replay-debug, mcp-asset, atlas, sim-balance)
 │       └── game_next           # [예정] 차기작 도메인 모듈(domain, Headless 가능) + 실행 진입점(app)
 │
 ├── shaders/                    # [예정: Phase 0-B] Slang(*.slang) 신규 모듈 & 검증된 GLSL(*.glsl) 병행 폴더
@@ -255,7 +258,7 @@ ubuntunux-engine/
 1. **에셋 갤러리 & 역참조 그래프 뷰:** 썸네일/턴어라운드 PNG, 삼각형/본/콜리전/VRAM 배지, 태그 필터 검색, 수정 시 영향 범위(`--impact`) 인터랙티브 DAG 그래프.
 2. **게임 데이터 · 밸런스 · NPC AI 뷰:** 아키타입 상속 트리, 아이템/스킬/프롭 비교 테이블, 테크·레시피·스토리렛 노드 그래프, Utility AI 응답 커브 플롯, **`NeuralMemoryGraph` 시냅스 / 8대 `AffectDrive` 레이더 / `Volition` 임계치 인스펙터**, `SimWorld sim-balance` TTK/승률/자원 소모 차트.
 3. **오디오 오디션 & 음향 분석 뷰:** `<audio>` 즉시 재생, 파형 및 루프 Zero-Crossing 경계 확대 그래프, 3대역 스펙트럼·LUFS/TruePeak 게이지, 원본 `.scd` 레시피 열람.
-4. **로컬라이제이션 & 진단 보드:** EN/KR 키 병렬 대조표 및 `Diagnostic`(Error/Warning/Info + `fix_hint`) 필터 보드.
+4. **로컬라이제이션 · 진단 · AI 플레이테스트 뷰:** EN/KR 키 병렬 대조표, `Diagnostic`(Error/Warning/Info + `fix_hint`) 필터 보드, **`FlightRecorder` 인과 타임라인 · `Game-Feel`/`ImpactSync` 타이밍 차트 · `FunProxyReport` 긴장-이완 페이싱 파형 & `TemporalFilmstrip` 뷰어**.
 
 ---
 
@@ -370,3 +373,28 @@ ubuntunux-engine/
 6. **`mind.rs` + `storylet.rs` + `somatic.rs` (전역 기억 · 스토리렛 · 비언어 신체 표현):**
    - 씬 전환을 넘어 유지되는 `NpcMind`(`OffMapSimState` 외출 시뮬, `BodyHistoryState` 상처/흉터 외형 각인, `GoalHierarchy`, 소지품 인계), 감정 밸런스 기반 **`StoryletDirector`**(`EverydayWarmth / Friction / Milestone / Crisis`, `AmbientBeat` 다자 안무·`_released_actor_keys` 핸드오프 vs `ScenarioEpisode`, `ControlMode` 완전 격리).
    - **Somatic & 무대사(Zero-Dialogue) 계층:** 전방 FOV 시선(`115°/s`, 후방 반구 감쇠), 우선순위 스택형 `SplitFaceExpression`, 이동 가능 상체 표현 레이어, **`?` 요청 vs `!` 초대** 아이콘/음성 말풍선(중복 제거 & 우선순위 타이머 가드).
+
+---
+
+## 12. AI 자가 검증 · 감각/재미 텔레메트리 · 시간 여행 디버깅 (`ADR-011`)
+
+AI가 에러 유무 확인을 넘어 **로직 원인 추적 · 모션/이펙트 타이밍 · 손맛/감각 · 재미/페이싱**까지 스스로 판독하고 빠르게 수정할 수 있도록, 아래 4대 관측 장치를 Phase 0-B ~ Phase 2부터 조기 내장합니다.
+
+### 12.1 Black-Box `FlightRecorder` & `replay-debug` 시간 여행 Diff
+- **구조화 인과 링버퍼 (`sim_world`):** 무차별 텍스트 로그 스팸 대신 최근 `N`초(기본 `600 ticks = 10s`) 동안의 **`InputFrame` + 컴포넌트 상태 전이 + 물리 충돌 + NPC 의사결정 내역(선택 행동 점수 vs 2순위 탈락 이유)**을 압축 링버퍼로 유지합니다.
+- **자동 최소 재현 번들 & 1틱 되감기 (`engine_cli replay-debug`):** 워치독 위반/패닉/AI 쿼리 시 직전 `WorldSnapshot` + 이후 `InputFrame` 시퀀스를 자동 덤프합니다. AI는 `replay-debug --ticks 410..425 --diff-entity 3`처럼 원하는 구간을 되감아 1틱 단위 상태 변화(Diff)를 정확히 조회합니다.
+
+### 12.2 `TemporalFilmstrip` & 2D 시맨틱 오버레이 (`engine_render::capture`)
+- **시간축 연속 타일 PNG (`capture-filmstrip`):** 멀티모달 AI는 실시간 60fps 영상을 볼 수 없으므로, 공격·점프·피격 등 `1~2초` 이벤트의 핵심 시점(예: `입력 직후 → 선딜 → 히트 프레임 → 히트스톱/VFX → 넉백 → 복귀`)을 **`3×4` 격자 타일 PNG 1장**으로 합성합니다. 각 타일에는 `Tick / 입력 / 속도 벡터 / 히트박스 캡슐 / 카메라 FOV`를 스탬프합니다.
+- **2D 스크린 바운딩 박스 역매핑 JSON & 디버그 AOV:** 캡처 PNG와 함께 화면 내 오브젝트의 **`픽셀 좌표(x,y,w,h) ↔ EntityId / AssetGuid`** 매핑 JSON 및 콜리전·NavGrid·LOD·오버드로우 AOV 뷰를 제공하여, AI가 이미지 속 문제 오브젝트의 정확한 ID를 즉시 특정합니다.
+
+### 12.3 감각(Game Feel) 정량 텔레메트리 (`ImpactSyncReport` & `LocomotionFeelReport`)
+- **다중 감각 타격 동기화 (`ImpactSyncReport`):** 히트 판정 틱 대비 ① 히트스톱 정지, ② 타격음 트랜지언트 피크, ③ 타격 VFX 생성, ④ 카메라 임펄스/넉백 개시가 **`±1~2프레임(16~33ms)` 이내에 동기화**되었는지 자동 검증합니다.
+- **조작 응답성 & 모션 품질 (`LocomotionFeelReport`):** 입력→첫 속도 변화 지연 틱, 코요테 타임/선입력 버퍼 작동 여부, 가감속 저크 곡선, 루트 이동 대비 발 본 지면 미끄러짐(**`foot_skate_cm_per_sec`**), 카메라 급회전 각속도 스파이크(튕김/멀미 위험)를 JSON 지표로 추출합니다.
+
+### 12.4 페르소나 자가 플레이 봇 & 재미/불합리함 프록시 (`FunProxyReport`)
+- **노-치트 페르소나 봇 (`sim_kits::playtest_eval`):** 실제 센서/시야와 `InputFrame`만 소비하는 4종 봇(`Novice`, `Aggressive`, `Explorer`, `Optimizer`)이 스테이지를 자율 주행·전투 완주합니다.
+- **재미/페이싱/짜증 정량 지표:**
+  1. **전술 다양성 엔트로피 (`Action Entropy`):** 단일 행동/무기가 `80%` 이상 지배하면 *단조로운 최적해(Dominant Strategy)* 경고
+  2. **긴장-이완 페이싱 파형 (`Tension Wave`):** 시간축 위협 밀도·HP 위기·보상 간격이 평탄(지루함)하거나 연속 포화(피로함)인지 검사
+  3. **불합리함 검출 (`Frustration Detector`):** 시야 밖 기습 피격 비율(`offscreen_hit_rate`), 연속 스턴락 시간, 길 헤맴/제자리 왕복 비율, 사건 없는 빈 이동 구간(`dead_walk_sec`) 자동 리포트.

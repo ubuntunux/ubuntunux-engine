@@ -3,7 +3,7 @@
 이 저장소에서 수행하는 모든 작업은 아래 **작업 완료 4단계 게이트**와 **핵심 아키텍처 불변식**을 반드시 준수합니다.
 
 상세 설계 및 로드맵은 다음 문서를 기준으로 합니다.
-- 아키텍처 설계서: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (ADR-001 ~ ADR-010 포함)
+- 아키텍처 설계서: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (ADR-001 ~ ADR-011 포함)
 - 상세 구현 계획서: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 
 ---
@@ -39,7 +39,7 @@
 2. **실행 / 플레이 테스트 (Phase-Appropriate Playtest)**
    - 단위 테스트 통과만으로 끝내지 않고, 현재 Phase에 맞는 실제 실행/플레이 테스트를 수행하여 의도대로 동작하는지 결과물을 직접 확인합니다.
    - **Phase 0-A (Headless Kernel / CLI):** `engine_cli` 종단 실행 (`dump-schemas --out-dir`, `headless-sim --commands-file ... --verify-determinism --dump-frame-packet`, `inspect-fixtures`)으로 스키마 파일, 보간 행렬/AABB, `BLAKE3` 해시 검증.
-   - **Phase 0-B ~ Phase 4 (Offscreen Renderer / MCP Resource Factory / Data Atlas):** 실제 `StoneAge` 픽스처로 `engine_cli offscreen-shot` 또는 `mcp-asset`을 실행하고, 생성된 PNG를 시각적으로 확인하며 Vulkan Validation Layer 에러 0건 및 GPU/오디오/텍스처 JSON 텔레메트리를 확인. Phase 1+에서 비-Blender 데이터/파이프라인 변경 시 `engine_cli atlas` / `tools/visualize_data.py` 웹 `Data Atlas` 출력도 함께 검증.
+   - **Phase 0-B ~ Phase 4 (Offscreen Renderer / MCP Resource Factory / Data Atlas):** 실제 `StoneAge` 픽스처로 `engine_cli offscreen-shot` 또는 `mcp-asset`을 실행하고, 생성된 PNG(및 2D `EntityId` BBox JSON)를 시각적으로 확인하며 Vulkan Validation Layer 에러 0건 및 GPU/오디오/텍스처 JSON 텔레메트리를 확인. Phase 1+에서 비-Blender 데이터/파이프라인 변경 시 `engine_cli atlas` / `tools/visualize_data.py` 웹 `Data Atlas` 출력도 함께 검증하고, 모션·전투·감각·AI 변경 시 `capture-filmstrip`, `replay-debug`, `ImpactSync`/`LocomotionFeel`/`FunProxyReport` 텔레메트리도 함께 검증.
    - **Phase 5+ (Interactive Runtime):** 인터랙티브 실행(윈도우/입력/오디오/UI/라이브 `engine_runtime::bridge` 핫리로드) 또는 자동화 시나리오 플레이 테스트로 실사용 흐름을 검증.
    - 임시 테스트 스크립트/출력 파일은 저장소 밖(`/tmp` 등)에 생성하고 검증 후 반드시 정리합니다.
 3. **Git 커밋 & 커밋 로그 작성 (Commit & Commit Log)**
@@ -74,3 +74,4 @@
 - **ADR-008:** `Hybrid SimWorld`(`hecs` + `Typed Resources` + `SlotMap` + Sim/Cosmetic 분리), 3단 결정론 멀티스레딩(2-Frame Ring + `rayon` Read-Only Gather→정렬→순차 Apply + Async Transfer), `Hi-Z Prepass + GPU-Driven Clustered Forward+` + Froxel Volumetrics + **CPU 계산 `Camera-Relative Rendering`**, `StoneAge` 진화형 NPC AI 6대 서브시스템(`dna`, `synapse`/LTP, `self_monitor`, `volition`, `utility_scorer`+`play_pattern`+`wardrobe`, `mind`+`storylet`+`somatic`), 5장르(`RPG/FPS/RTS/2D/Flight`) 공통 규약
 - **ADR-009:** 확장성 & 런타임 동적 재구성 — 고정 8페이즈 `SimPlugin`/`SimSchedule`, `BehaviorRegistry` 전략 핫스왑, 선언형 `RenderFeature` 노드, 세대 캐시형 `TuningParam<T>` (`dlopen` 미채택)
 - **ADR-010:** 3계층 스트리밍 캐시(`L3 Disk CAS` ↔ `L2 Epoch 취소·예측 큐` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`) + 4-Lane 로딩(바닥 안전 락 포함) + 무튀김 LOD(`SSE ±10%`, `STBN` 디더 크로스페이드, `CDLOD` 모핑, `meshopt` `LOD0..3`/`HLOD`/Octahedral Impostor)
+- **ADR-011:** AI 자가 검증 · 감각/재미 텔레메트리 · 시간 여행 디버깅 — Black-Box `FlightRecorder` 링버퍼 & `replay-debug` 1틱 Diff, `TemporalFilmstrip`(`3×4` 시트 PNG + 2D `EntityId` BBox JSON + 디버그 AOV), `ImpactSync`(±16~33ms)/`LocomotionFeel`(`foot_skate`), `PersonaPlaytestBot` & `FunProxyReport`(Action Entropy, Tension Wave, 불합리함 검출)
