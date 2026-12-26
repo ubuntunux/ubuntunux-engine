@@ -10,6 +10,7 @@
 - **얇은 수직 관통 우선:** 거대한 추상화를 미리 쌓지 않고, Layer 0 → Layer 1 → Layer 2(Offscreen) → Layer 3(CLI)까지 끝까지 관통하는 최소 실행선을 먼저 세웁니다.
 - **AI 주도 구현 + 마일스톤 브리핑 (ADR-005):** AI 에이전트가 구현과 자동 검증을 주도하고, 각 단계 완료 시 핵심 계약·불변식·검증 결과를 브리핑하여 사용자가 아키텍처를 리뷰·승인합니다.
 - **작업 완료 게이트 (검증 → 플레이 테스트 → 커밋 로그 작성):** 모든 작업 요청은 종료 전 [`AGENTS.md`](../AGENTS.md)의 4단계 완료 게이트(① 의도 대조 & `fmt`/`clippy`/`test`, ② 단계별 실행/플레이 테스트, ③ 구조화된 로컬 `git commit` 작성, ④ 마일스톤 브리핑)를 통과해야 합니다.
+- **업스트림 재분석 우선 원칙 (Pre-Port Upstream Re-Audit):** `RustEngine3D` 및 `StoneAge`에서 기능/모듈을 옮겨오는 각 Phase·작업 시작 전, 반드시 최신 업스트림 커밋과 대상 파일을 읽기 전용으로 재분석하고 [`ARCHITECTURE.md`](ARCHITECTURE.md) 및 본 문서를 먼저 갱신합니다. (`2026-12-27` 기준선: `RustEngine3D @ aa6dab0`, `StoneAge @ 3b7015cf`)
 
 ### Core MVP 5대 축 (최소 실행 가능 엔진 기준)
 
@@ -18,7 +19,7 @@
 1. 무전역 커널 (`core_ids`, `core_math`, `core_schema`, `sim_world`) — **Phase 0-A**
 2. 헤드리스 Vulkan 1.3 + Slang 오프스크린 렌더러 (`pipeline_cook_shd`, `engine_rhi`, `engine_rhi_vk`) — **Phase 0-B**
 3. 최소 에셋 쿠커 & 역참조 그래프 (`pipeline_asset_db`, `pipeline_cook_tex`) — **Phase 1**
-4. CPU 공간·네비게이션·이동 (`kit_spatial`, `kit_navigation`, `kit_motor`) — **Phase 2**
+4. CPU 공간·네비게이션·이동 (`kit_spatial`, `kit_navigation`, `kit_motor`, 동적 물리/래그돌 필요 시 `kit_physics`(`rapier3d`) 조기 확장) — **Phase 2**
 5. 라이브 제어·핫리로드 소켓 (`engine_bridge`) — **Phase 5 최소판**
 
 ---
@@ -95,11 +96,12 @@ flowchart LR
 
 - **목표:** GPU 없이 지형·충돌·길찾기·캐릭터 이동·자율 AI·시나리오가 초당 수만 틱으로 결정론적 실행되게 이식합니다.
 - **작업 목록:**
-  1. `crates/pipeline_cook_3d` (지형 사이드카) + `crates/kit_spatial`: `.gltf` 지형 → CPU `.hfield` 베이킹, `CollisionBVH`, AABB/OBB/Raycast.
-  2. `crates/kit_navigation`: `NavGrid`, dirty-rect `NavBaker`, A* + LOS, `NavAgent`, 고립 구역(`NAV_ISLAND_DETECTED`) 진단기.
-  3. `crates/kit_motor`: 지상·경사·점프·수영 이동 물리 및 카메라 피벗/충돌 클램프 수학.
-  4. `crates/kit_agent_ai`: `UtilityBrain`(스코어러·퍼셉션·시선), `NpcMind`(기억·목표·오프맵 시뮬), `Neural`, `StoryletDirector` 범용 프레임워크 추출.
-  5. `crates/kit_scenario` & `crates/kit_coop`: 타임라인·트랙·`ControlMode` 격리 및 다자간 동기화 액션 상태 머신.
+  1. `crates/pipeline_cook_3d` (지형 사이드카) + `crates/kit_spatial`: `.gltf` 지형 → CPU 이중선형 LOD0 `.hfield` 베이킹, `CollisionBVH`, `_camera_collision` 레이어 마스크, AABB/OBB/Raycast.
+  2. `crates/kit_physics` (`rapier3d` 브릿지): 회전 복합 콜리전, 레이어 마스크, 본-캡슐 히트박스, 속도 게이트 CCD 및 완만한 경사 구름 저항(던진/동적 아이템), 제로-할당 더블버퍼 래그돌 솔버(적응형 이터레이션, CoM 토크/채찍질/바운스, 동결 재동기화 스킵, 분리된 IK 팔로워 잠금).
+  3. `crates/kit_navigation`: `NavGrid`, dirty-rect `NavBaker`, A* + LOS, `NavAgent`, 고립 구역(`NAV_ISLAND_DETECTED`) 진단기.
+  4. `crates/kit_motor`: 지상·경사·점프·수영 이동 물리 및 스프링 암 카메라 충돌(`_camera_collision` + 동굴 천장 클램프).
+  5. `crates/kit_agent_ai`: `UtilityBrain`(스코어러·퍼셉션·시선·자기관찰 피드백 루프·자발적 거절), `NpcMind`(기억·목표·오프맵 시뮬), `Neural`, `StoryletDirector` 안무 조율 프레임워크 추출.
+  6. `crates/kit_scenario` & `crates/kit_coop`: 타임라인·트랙·`ControlMode` 격리 및 다자간 동기화 액션 상태 머신.
 - **완료 검증 게이트 (Exit Gate):**
   - `cargo test --workspace` (GPU 0%)에서 NPC 50명 × 100,000틱 결정론적 시뮬레이션(길찾기 + UtilityBrain + Storylet)이 동일 시드에서 바이트 단위 동일 `BLAKE3` 해시를 출력하고 수 초 내 종료
 
@@ -110,10 +112,10 @@ flowchart LR
 - **목표:** `RenderGraph`와 Bindless RHI 위에 검증된 그래픽스 피처를 Slang으로 순차 이식하며, 매 피처마다 오프스크린 골든 PNG 회귀 테스트를 잠급니다.
 - **작업 목록:**
   1. `crates/engine_render` 코어: 패스 Read/Write 선언 → 자동 `Synchronization2` 배리어 컴파일러, Transient RT 풀, 리플렉션 파이프라인 캐시, Bindless 텍스처 테이블.
-  2. 피처 1 — PBR Static & 65-bone Skinned Animation (`gltf` 로더 + 상/하체 레이어 블렌딩 + 리타게팅).
+  2. 피처 1 — PBR Static, 65-bone Skinned Animation & Master-Pose (`gltf` 로더 + 상/하체 레이어 블렌딩 + rest-delta 사전 계산 비율 보존 리타게팅 + **마스터 포즈 스켈레탈 동기화/동적 본 소켓** + 후방 반구 본 에임 감쇠 + 분리형 얼굴 아틀라스).
   3. 피처 2 — 자연 지형 & 식생 (`Landscape`, `Grass`, `Triplanar` 승격 이식).
-  4. 피처 3 — 그림자 & 대기 (CSM/DPSM 그림자, `Precomputed Atmosphere`, 구름, 하프해상도 리졸브).
-  5. 피처 4 — 바다 & 캐릭터/VFX/후처리 (`FFT Ocean`, `Character Face`, `Stylized FX`, 파티클, Reverse-Z DoF/God-rays/자동 노출/톤매핑).
+  4. 피처 3 — 그림자 & 대기 (CSM/DPSM 그림자, `Precomputed Atmosphere`, 구름, 하프해상도 리졸브, 황혼/야간 노출 밸런스).
+  5. 피처 4 — 바다 & 캐릭터/VFX/온디맨드 RT/후처리 (`FFT Ocean` + 빗방울 파문, `Character Face`, `Stylized FX`, Unlit Emissive 포워드 패스(`_emissive_intensity`/`_emissive_color`), **온디맨드 오프스크린 타겟(`DynamicSurfacePass` / `CaveMural` 1-패스 스탬프 재구성)**, **16-bit 픽셀아트 후처리 옵션(외곽선·디더링)**, Reverse-Z DoF/God-rays/자동 노출/톤매핑).
 - **완료 검증 게이트 (Exit Gate):**
   - `StoneAge` 대표 씬(숲/해변/캐릭터 포함) `offscreen-shot` 실행 시 전 패스 GPU 타이밍 JSON 자동 수집
   - 골든 이미지 대비 SSIM 회귀 테스트 자동 통과 및 VVL 에러 0건
@@ -124,7 +126,7 @@ flowchart LR
 
 - **목표:** 외부 저작 MCP(`blender-mcp`, `supercollider-mcp`) 산출물이 사람 손 없이 검증·쿠킹·프리뷰까지 직결되게 합니다.
 - **작업 목록:**
-  1. `blender_addon_v2/`: `re3d.inspect_blend_health`, `re3d.validate_humanoid_rig`, `re3d.place_scene_instances_constrained`, `re3d.safe_export_incremental`(CPU `.hfield` 포함) 고수준 API.
+  1. `blender_addon_v2/`: `re3d.inspect_blend_health`, `re3d.validate_humanoid_rig`, `re3d.place_scene_instances_constrained`, `re3d.safe_export_incremental`(CPU `.hfield`, **회전 복합 콜리전 + 레이어 마스크 + `_camera_collision`**, **동적 본 소켓 및 모듈러 메쉬 분리 검증** 포함) 고수준 API.
   2. `asset.preview_turntable`: Blender 익스포트 → 쿠킹 → 엔진 오프스크린 전/후/좌/우 4분할 PNG + 폴리곤/드로우콜 JSON 자동 반환.
   3. `supercollider-mcp` 합성 출력 + `.sc_recipe.json` → `pipeline_cook_audio` 원스톱 검증/쿠킹/`.bank` 등록 파이프라인.
 - **완료 검증 게이트 (Exit Gate):**
@@ -137,10 +139,10 @@ flowchart LR
 
 - **목표:** 플레이 가능한 윈도우·입력·오디오·UI 계층과 무중단 라이브 핫리로드 MCP 브릿지를 통합합니다.
 - **작업 목록:**
-  1. `crates/kit_ui_core` + `DynamicFontAtlas`: `SlotMap<WidgetId, WidgetNode>` 2-Pass 레이아웃, 3/9-Slice, 게임패드/마우스 포커스, `query.ui_tree` JSON 덤프.
-  2. `crates/engine_platform`: `winit` Swapchain Present 노드(최소화/리사이즈 안전 복구), 멀티 게임패드 리바인딩, Anti-Popin 비동기 에셋 스트리머.
-  3. `crates/engine_audio`: `kira`/`cpal` 기반 3D 공간 오디오 런타임, 버스 라우팅, 스트리밍, 타입 안전 `.bank` 로더(`ADR-003`).
-  4. `crates/engine_bridge`: 로컬 소켓/WebSocket/MCP 라이브 제어 서버 및 `.dds`/`.mesh`/`.matinst`/`.bank`/`.spirv`/`.data` 무중단 핫리로드.
+  1. `crates/kit_ui_core` + `DynamicFontAtlas`: `SlotMap<WidgetId, WidgetNode>` 2-Pass 레이아웃, **둥근 부모 렌더 영역 마스크 보존**, 3/9-Slice, 게임패드/마우스 포커스, `query.ui_tree` JSON 덤프, **`swash` 기반 한글 TTF 자동 감지 및 4× 슈퍼샘플 팽창/S-커브 LUT**.
+  2. `crates/engine_platform`: `winit` Swapchain Present 노드(최소화/리사이즈 안전 복구, **커서 그랩 해제 훅**), 멀티 게임패드 리바인딩, Anti-Popin 비동기 에셋 스트리머.
+  3. `crates/engine_audio`: `kira`/`cpal` 기반 3D 공간 오디오 런타임, **공간 인스턴스 업데이터**, 버스 라우팅, 스트리밍, 타입 안전 `.bank` 로더(`ADR-003`).
+  4. `crates/engine_bridge` & `engine_cli`: 로컬 소켓/WebSocket/MCP 라이브 제어 서버, `.dds`/`.mesh`/`.matinst`/`.bank`/`.spirv`/`.data` 무중단 핫리로드, **실입력 플레이테스트 자동화·폴리싱 워치독·스왑체인 PNG 캡처·노-치트 시나리오 러너**.
 - **완료 검증 게이트 (Exit Gate):**
   - 실행 중인 게임에 외부 MCP 명령만으로 캐릭터 스폰, 시간대/날씨 변경, 머티리얼/오디오 핫리로드, 현재 프레임 캡처 및 UI 오버플로우 검사가 크래시/VVL 경고 없이 동작
 

@@ -2,7 +2,9 @@
 
 차기작에 즉시 투입 가능한 **AI-Native Rust 3D 게임 엔진 & MCP 리소스 제작 파이프라인** 워크스페이스입니다.
 
-`RustEngine3D`(~6.1만 줄)와 `StoneAge`(~14.0만 줄)에 축적된 핵심 자산을 선별 이식하되, `static mut` 전역 포인터·라이프타임(`'a`) 전염·GPU-로직 결합을 제거하고 **결정론적 `SimWorld` + 선언적 RenderGraph + Slang 셰이더 + MCP 닫힌 루프**로 재설계했습니다.
+`RustEngine3D`(~6.7만 줄)와 `StoneAge`(~17.5만 줄)에 축적된 핵심 자산을 선별 이식하되, `static mut` 전역 포인터·라이프타임(`'a`) 전염·GPU-로직 결합을 제거하고 **결정론적 `SimWorld` + `kit_physics`(`rapier3d`) + 선언적 RenderGraph + Slang 셰이더 + MCP 닫힌 루프**로 재설계했습니다.
+
+> **업스트림 동기화 원칙:** `RustEngine3D`와 `StoneAge`는 계속 변경되므로, 기능을 옮겨올 때마다 [AGENTS.md](AGENTS.md)의 **Pre-Port Upstream Re-Audit 게이트**에 따라 최신 커밋을 재분석하고 설계/구현 계획 문서를 먼저 갱신합니다. (기준선 `2026-12-27`: `RustEngine3D @ aa6dab0`, `StoneAge @ 3b7015cf`)
 
 ## 핵심 설계 축
 

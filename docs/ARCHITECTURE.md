@@ -1,9 +1,26 @@
 # ubuntunux-engine 아키텍처 설계서
 
-본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(ADR), 4계층 크레이트 토폴로지, 기존 자산(`RustEngine3D` ~6.1만 줄 + `StoneAge` ~14.0만 줄) 이식 매핑, 그리고 핵심 데이터 경계 규격을 정의합니다.
+본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(ADR), 4계층 크레이트 토폴로지, 기존 자산(`RustEngine3D` ~6.7만 줄 + `StoneAge` ~17.5만 줄) 이식 매핑, 그리고 핵심 데이터 경계 규격을 정의합니다.
 
 > **핵심 설계 대원칙: 이중 닫힌 루프 (Dual Closed-Loop)**
 > AI 에이전트가 코드와 에셋을 감으로 통째로 생성하지 않고, **① 리소스 제작·쿠킹 루프(`engine_cli mcp-asset`)**와 **② 결정론적 시뮬레이션·렌더링 실행 루프(`engine_bridge`)** 양쪽 모두에서 **정량 검증 수치(JSON) + 시각/청각 지표 + Dry-run/롤백 안전장치**를 즉시 돌려받도록 설계합니다.
+
+---
+
+## 0. 업스트림 기준선 & 이식 전 재분석 프로토콜
+
+`https://github.com/ubuntunux/RustEngine3D` 및 `https://github.com/ubuntunux/StoneAge`는 계속 진화하므로, 모든 기능 이식 작업은 착수 전 [`AGENTS.md`](../AGENTS.md)의 **Pre-Port Upstream Re-Audit**를 수행하여 본 문서와 [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md)를 최신 코드 기준으로 동기화합니다.
+
+| 업스트림 저장소 | 감사 일자 | 기준선 커밋 SHA (로컬/원격 일치) | Rust 소스 규모 |
+| :--- | :---: | :--- | :---: |
+| `RustEngine3D` | `2026-12-27` | `aa6dab07` (`aa6dab07e6e883c62c1cee9deabe77c1bd4902ca`) | `67,047 LOC` |
+| `StoneAge` | `2026-12-27` | `3b7015cf` (`3b7015cfe64758ebcf11e838d39e18a4b85cfd19`) | `174,878 LOC` |
+
+**`2026-12-20` → `2026-12-27` 주요 변경 사항 (반영 완료):**
+- **`rapier3d = "0.36"` 물리 서브시스템 신설** (`RustEngine3D/src/physics/{world,ragdoll,collision_shape,coord,debug_draw}.rs`): 회전 복합 콜리전·레이어 마스크(`_camera_collision`), 이중선형 LOD0 `HeightField`, 본-캡슐 히트박스, 속도 게이트 CCD 및 완만한 경사 구름 저항, 제로-할당 더블버퍼 래그돌 솔버(적응형 이터레이션, CoM 토크/채찍질/바운스, 동결 래그돌 재동기화 스킵, 분리된 IK 팔로워 잠금)
+- **마스터 포즈 스켈레탈 동기화 & 동적 본 소켓** (`aa6dab0` / `4ef5c0fd`): 모듈러 캐릭터 장비/악세서리 슬롯 동기화, `socket.rs`, 후방 반구 본 에임 감쇠, rest-delta 사전 계산 비율 보존 리타게팅, 분리형 얼굴 아틀라스
+- **실입력 자동화 플레이테스트 & 워치독** (`src/game_module/automation/{mod,watchdog}.rs`, `scripts/playtest_runner.py`): Dev TCP 하네스, 스왑체인 PNG 캡처, 커서 그랩 해제 훅, 노-치트 시나리오 러너 및 폴리싱 워치독
+- **렌더링 · UI · 폰트 · 오디오 고도화:** 온디맨드 오프스크린 타겟 & 1-패스 스탬프 재구성(`render_cave_wall_mural.rs`), Unlit Emissive 포워드 패스(`_emissive_intensity`/`_emissive_color`), 16-bit 픽셀아트 후처리 모드, 빗방울 바다 파문, 공간 오디오 인스턴스 업데이터, UI 둥근 부모 렌더 영역 마스크 보존, `DynamicFontAtlas` 한글 TTF 자동 감지(`swash`) 및 4× 슈퍼샘플 팽창 + S-커브 LUT, 스프링 암 카메라 충돌(`_camera_collision` + 동굴 천장), NPC 자기관찰 피드백·자발적 거절·스토리렛 안무 조율
 
 ---
 
@@ -130,13 +147,22 @@ ubuntunux-engine/
 │   │
 │   ├── [Layer 1: Pure Sim & Gameplay Kits — GPU/Window/Audio/IO 의존성 0%]
 │   │   ├── sim_world           # [구현 완료] hecs + slotmap + ComponentRegistry, Snapshot/DryRun/BLAKE3 Hash
-│   │   ├── kit_spatial         # [예정] CPU HeightField, Static/Dynamic BVH, Collision, Raycast
+│   │   ├── kit_spatial         # [예정] CPU HeightField(LOD0 bilinear), Static/Dynamic BVH, Collision, Raycast
+│   │   ├── kit_physics         # [예정] rapier3d 브릿지: 복합 회전 콜리전, 레이어 마스크, 본-캡슐 히트박스, 더블버퍼 래그돌, 아이템 CCD
 │   │   ├── kit_navigation      # [예정] NavGrid, dirty-rect NavBaker, A* + LOS, NavAgent, 고립 구역 진단
-│   │   ├── kit_motor           # [예정] 3D 캐릭터 지상/경사/점프/수영 모터 & 카메라 리그 수학
-│   │   ├── kit_agent_ai        # [예정] UtilityBrain, Perception, Gaze, NpcMind, Neural, StoryletDirector
+│   │   ├── kit_motor           # [예정] 3D 캐릭터 지상/경사/점프/수영 모터 & 스프링 암 카메라(_camera_collision/천장)
+│   │   ├── kit_agent_ai        # [예정] UtilityBrain, 자기관찰 피드백, 자발적 거절, NpcMind, Neural, Storylet 조율
 │   │   ├── kit_scenario        # [예정] Timeline, Track, 컷신/액터 ControlMode 격리
 │   │   ├── kit_coop            # [예정] 다자간 동기화 액션 슬롯 & 포즈 핸드오버 상태 머신
-│   │   └── kit_ui_core         # [예정] SlotMap 위젯 트리, 2-Pass 레이아웃, 포커스, 로컬라이제이션
+│   │   └── kit_ui_core         # [예정] SlotMap 위젯 트리, 2-Pass 레이아웃, 둥근 부모 영역 마스크 보존, 포커스, 로컬라이제이션
+│   │
+│   ├── [Layer 2: Engine Runtime Shell & RHI]
+│   │   ├── engine_rhi          # [예정] 그래픽스 추상화 경계 (Vulkan 1.3 기본, DX12/AGC 확장점)
+│   │   ├── engine_rhi_vk       # [예정] DynamicRendering, Sync2, Bindless, Offscreen/Swapchain 캡처, GpuProfiler
+│   │   ├── engine_render       # [예정] 선언적 RenderGraph + Master-Pose/소켓, 온디맨드 RT(Mural), Emissive/PixelArt, Ocean/Atmosphere/Landscape/FX, Font(한글 자동감지·4x dilation)
+│   │   ├── engine_audio        # [예정] 순수 Rust(kira/cpal) 3D 공간 오디오, 공간 인스턴스 업데이터, 버스 라우팅, Bank 런타임
+│   │   ├── engine_platform     # [예정] winit 윈도우(커서 그랩 해제 훅), 멀티 게임패드 InputMapper, 비동기 Asset Streamer
+│   │   └── engine_bridge       # [예정] 런타임 MCP / JSON-RPC / WebSocket, 실입력 자동화, 워치독, 스왑체인 캡처, 핫리로드
 │   │
 │   ├── [Layer 2: Engine Runtime Shell & RHI]
 │   │   ├── engine_rhi          # [예정] 그래픽스 추상화 경계 (Vulkan 1.3 기본, DX12/AGC 확장점)
@@ -165,16 +191,20 @@ ubuntunux-engine/
 
 | 도메인 | 현행 소스 위치 | 판정 | 이식 목적지 및 변경 핵심 |
 | :--- | :--- | :---: | :--- |
-| **수학 / 충돌 / 높이맵** | `RustEngine3D/src/utilities/math.rs`, `collision.rs`, `height_map.rs` | **이식** | `core_math`(완료), `kit_spatial` (GPU 캡처 제거, CPU `.hfield` 데이터화) |
+| **수학 / 충돌 / 높이맵** | `RustEngine3D/src/utilities/math.rs`, `collision.rs`, `height_map.rs` | **이식** | `core_math`(완료), `kit_spatial` (GPU 캡처 제거, 이중선형 LOD0 `.hfield` & `_camera_collision` 레이어) |
+| **물리 / 래그돌 / 본 히트박스** | `RustEngine3D/src/physics/{world,ragdoll,collision_shape,coord,debug_draw}.rs` (`rapier3d 0.36`) | **이식** | `kit_physics` (복합 회전 콜리전, 동적 아이템 속도 게이트 CCD/구름 저항, 제로-할당 더블버퍼 래그돌) |
 | **네비게이션 전체** | `StoneAge/src/game_module/navigation/*` | **이식** | `kit_navigation` (전역 호출 제거, `HeightField` 트레이트 주입) |
-| **자율 AI / 기억 / 스토리렛** | `utility_brain/*`, `npc_mind/*`, `neural/*`, `storylet_director/*` | **분리 이식** | `kit_agent_ai` (범용 스코어러/메모리 코어만 추출, 게임 전용 액션 분리) |
+| **자율 AI / 기억 / 스토리렛** | `utility_brain/*`, `npc_mind/*`, `neural/*`, `storylet_director/*` | **분리 이식** | `kit_agent_ai` (자기관찰 피드백, 자발적 거절, 스토리렛 안무 조율 포함 범용 코어 추출) |
 | **시나리오 / 협동 액션** | `scenario_timeline.rs`, `scenario_director.rs`, `coop_actions/*` | **분리 이식** | `kit_scenario`, `kit_coop` (`ControlMode` 및 페어링 상태 머신 일반화) |
-| **캐릭터 모터 / 입력 / 옵션** | `controller.rs`, `game_input.rs`, `game_option.rs` | **이식** | `kit_motor`, `engine_platform` |
-| **환경 & 특수 렌더 패스** | `precomputed_atmosphere.rs`, `fft_ocean.rs`, `StoneAge/src/render_pass/*` | **승격 이식** | `engine_render` (Slang 셰이더 + 선언적 RenderGraph 노드로 통합) |
-| **애니메이션 / 폰트 / 쿠커** | `animation.rs`, `dynamic_font_atlas.rs`, `texture_cooker.rs` | **이식** | `engine_render`, `pipeline_cook_3d`, `pipeline_cook_tex` |
-| **UI 레이아웃 & 위젯** | `RustEngine3D/src/scene/ui/*`, `StoneAge/src/game_module/widgets/*` | **재설계** | `kit_ui_core` (2-Pass 레이아웃 유지, `*mut` 포인터를 `SlotMap`으로 교체) |
-| **Vulkan 컨텍스트** | `RustEngine3D/src/vulkan_context/*` | **재설계** | `engine_rhi_vk` (`GpuProfiler` 핵심만 계승, Vulkan 1.3 + Bindless 슬림화) |
-| **오디오 런타임** | `RustEngine3D/src/audio/audio_manager.rs` (`SDL2_mixer`) | **재설계** | `engine_audio` (순수 Rust `kira`/`cpal` 3D 믹서 + 타입 안전 `.bank`) |
+| **캐릭터 모터 / 카메라 / 입력 / 옵션** | `controller.rs`, `game_input.rs`, `game_option.rs` | **이식** | `kit_motor` (스프링 암 카메라 + `_camera_collision`/천장), `engine_platform` (커서 그랩 해제 훅 포함) |
+| **마스터 포즈 & 동적 소켓/장비** | `animation.rs`, `socket.rs`, `scripts/{add_character_sockets,separate_humanoid_meshes}.py` | **이식** | `engine_render` (마스터 포즈 동기화, 동적 본 소켓, 후방 반구 에임 감쇠, rest-delta 리타게팅, 분리형 얼굴 아틀라스) |
+| **환경 & 특수 렌더 패스** | `precomputed_atmosphere.rs`, `fft_ocean.rs`, `StoneAge/src/render_pass/*` | **승격 이식** | `engine_render` (Slang + RenderGraph; 빗방울 바다 파문, 야간/황혼 노출 밸런스 포함) |
+| **온디맨드 오프스크린 타겟 & 신규 패스** | `render_cave_wall_mural.rs`, Unlit Emissive, 16-bit 픽셀아트 후처리 | **승격 이식** | `engine_render` (`DynamicSurfacePass` 1-패스 스탬프 재구성, `_emissive_intensity`/`_emissive_color`, 픽셀아트 디더링/외곽선) |
+| **애니메이션 / 폰트 / 쿠커** | `animation.rs`, `dynamic_font_atlas.rs`, `texture_cooker.rs` | **이식** | `engine_render` (한글 TTF 자동 감지 + 4× 슈퍼샘플 팽창/S-커브 LUT), `pipeline_cook_3d`, `pipeline_cook_tex` |
+| **자동화 플레이테스트 & 워치독** | `StoneAge/src/game_module/automation/{mod,watchdog}.rs`, `scripts/playtest_runner.py` | **승격 이식** | `engine_bridge` / `engine_cli` (Dev TCP/MCP 실입력 자동화, 폴리싱 워치독, 스왑체인 PNG 캡처, 노-치트 시나리오) |
+| **UI 레이아웃 & 위젯** | `RustEngine3D/src/scene/ui/*`, `StoneAge/src/game_module/widgets/*` | **재설계** | `kit_ui_core` (2-Pass 레이아웃 + 둥근 부모 렌더 영역 마스크 보존, `*mut` 포인터 → `SlotMap`) |
+| **Vulkan 컨텍스트** | `RustEngine3D/src/vulkan_context/*` | **재설계** | `engine_rhi_vk` (`GpuProfiler` 핵심 계승, Vulkan 1.3 + Bindless + 스왑체인 PNG 캡처 슬림화) |
+| **오디오 런타임** | `RustEngine3D/src/audio/audio_manager.rs` (`SDL2_mixer`) | **재설계** | `engine_audio` (순수 Rust `kira`/`cpal` 3D 믹서 + 공간 인스턴스 업데이터 + 타입 안전 `.bank`) |
 | **전역 로케이터 / 거대 매니저** | `engine_service_locator.rs`, `game_service_locator.rs`, `engine_core.rs`, `scene_manager.rs`, `collada_loader.rs` | **폐기** | `SimWorld` + `RenderFramePacket` + `Handle<T>` 구조로 완전 대체 |
 
 ---

@@ -8,6 +8,22 @@
 
 ---
 
+## 0. 기능 이식 전 업스트림 재분석 게이트 (Pre-Port Upstream Re-Audit)
+
+`RustEngine3D` 및 `StoneAge`는 계속 빠르게 변경되므로, **기능·모듈을 옮겨올 때마다 과거 스냅샷이나 기억에 의존하지 않고 반드시 아래 절차를 먼저 수행**합니다.
+
+1. **최신 업스트림 상태 확인 (읽기 전용):**
+   - `git -C /mnt/Workspace/StoneAge log -n 10 --oneline` 및 `git -C /mnt/Workspace/StoneAge/RustEngine3D log -n 10 --oneline`으로 최신 커밋/변경 내역을 확인합니다.
+   - 원격 GitHub 동기화 여부가 중요할 때 `git ls-remote https://github.com/ubuntunux/StoneAge HEAD` 및 `git ls-remote https://github.com/ubuntunux/RustEngine3D HEAD`로 로컬과 원격 `HEAD`를 대조합니다. (`/mnt/Workspace/StoneAge`에는 절대 쓰지 않습니다.)
+2. **대상 서브시스템 재분석:**
+   - 이식할 모듈의 현재 `.rs` 파일, `Cargo.toml`, 셰이더, `.agents/skills/` 문서를 다시 읽어 신규 의존성·불변식·성능/버그 수정 사항을 추출합니다.
+3. **문서 우선 동기화:**
+   - 새로 확인된 서브시스템·규약·의존성과 갱신된 기준선 커밋 SHA를 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 및 [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)에 먼저 반영한 뒤(또는 같은 작업에서 함께 갱신) 구현을 진행합니다.
+
+- **현재 감사 기준선 (`2026-12-27`):** `RustEngine3D @ aa6dab0` (`67,047 LOC`) · `StoneAge @ 3b7015cf` (`174,878 LOC`)
+
+---
+
 ## 1. 작업 완료 4단계 게이트 (Mandatory Task Completion Gate)
 
 모든 구현/수정 작업은 사용자에게 완료 보고를 하기 전, 반드시 아래 4단계를 순서대로 통과해야 합니다.
