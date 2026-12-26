@@ -19,10 +19,13 @@
 - **현대적 `Clustered Forward+` & 다장르 대응 (`ADR-008`):** `Hi-Z Thin Prepass + GPU-Driven Clustered Forward+`, Froxel Volumetrics, `Camera-Relative Rendering`, 6-DoF 쿼터니언 회전, 2D `SpriteBatch`/`TileChunk`로 `RPG/FPS/RTS/2D/Flight` 장르를 모두 수용합니다.
 - **Universal SPIR-V Pipeline (`ADR-002`):** 신규/월드 서피스 셰이더는 **Slang(`slangc`)**, 패스 독립형 Compute/LUT/PostFX `StoneAge` `.glsl` 셰이더는 **`glslangValidator`**로 병행 컴파일해 동일한 `spirq` 리플렉션 검증을 통과시킵니다.
 - **Pure-Rust Hybrid Audio (`ADR-003`):** `kira`/`cpal` 3D 믹서 + 실음원 Foley 레이어 & SuperCollider `.scd` NRT 합성 레이어.
+- **확장성 & 런타임 핫스왑 (`ADR-009`):** 고정 8페이즈 `SimPlugin`/`SimSchedule`, `BehaviorRegistry` 전략 교체, 선언형 `RenderFeature` 노드, 세대 캐시형 `TuningParam<T>`로 `dlopen` 없이도 안전하게 런타임 변경을 지원합니다.
+- **스트리밍 캐시 · 4-Lane 로딩 · 무튀김 LOD (`ADR-010`):** `L3 Disk CAS` ↔ `L2 Epoch 취소/예측 큐` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`, 4-Lane 비동기 로딩(바닥 안전 락), `SSE ±10%` + `STBN` 디더 크로스페이드 + `CDLOD` + `HLOD`/Octahedral Impostor.
+- **진화형 NPC AI (`StoneAge @ 3b7015cf` 6대 서브시스템):** `AgentDna`, `NeuralMemoryGraph`(8대 `AffectDrive` + `LTP`), `SelfMonitor`(원심 복사 피드백), `VolitionEvaluator`(자발적 거절/설명), 5중 융합 유틸리티 + `PlayPattern` + `Wardrobe` AI, `NpcMind` + `StoryletDirector` + 무대사 `Somatic` 계층.
 
 ## 문서
 
-- [아키텍처 설계서 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 이중 닫힌 루프, 6대 핵심 불변식, **ADR-001~008**, 9-크레이트 토폴로지, 리소스 제작 3원화 & 웹 `Data Atlas`, 멀티스레딩/보안 스트리밍/차세대 렌더/다장르 규약
+- [아키텍처 설계서 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 이중 닫힌 루프, 6대 핵심 불변식, **ADR-001~010**, 엔진 9-크레이트(+ `game_next`) 토폴로지, 리소스 제작 3원화 & 웹 `Data Atlas`, 런타임 플러그인/스트리밍 LOD/진화형 NPC AI 규약
 - [상세 구현 계획서 (`docs/IMPLEMENTATION_PLAN.md`)](docs/IMPLEMENTATION_PLAN.md) — Core MVP 5대 축, Phase 0-A ~ Phase 6 작업 항목(조기 Auto-Cook 핫리로드 & `Data Atlas` 반영), 자동화 완료 검증 게이트
 
 ## 현재 워크스페이스 구조 (Phase 0-A)

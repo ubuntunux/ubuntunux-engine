@@ -1,6 +1,6 @@
-# ubuntunux-engine 아키텍처 설계서 (v2.1)
+# ubuntunux-engine 아키텍처 설계서 (v2.2)
 
-본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(**ADR-001 ~ ADR-008**), **엔진 9개 도메인 크레이트 + 차기작 `game_next` 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, **네이티브 보안 스트리밍/업로드·멀티플레이·결정론 멀티스레딩·현대적 `Clustered Forward+`·다장르 규약**, 기존 자산(`RustEngine3D` ~6.7만 줄 + `StoneAge` ~17.5만 줄) 이식 매핑을 정의합니다.
+본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(**ADR-001 ~ ADR-010**), **엔진 9개 도메인 크레이트 + 차기작 `game_next` 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, **런타임 플러그인/전략 핫스왑**, **3계층 스트리밍 캐시 · 4-Lane 로딩 · 무튀김(Zero-Pop) LOD**, **`StoneAge` 진화형 NPC AI 6대 서브시스템**을 정의합니다.
 
 > **핵심 설계 대원칙: 이중 닫힌 루프 (Dual Closed-Loop)**
 > AI 에이전트가 코드와 에셋을 감으로 통째로 생성하지 않고, **① 리소스 제작·쿠킹·시각화 루프(`engine_cli mcp-asset` + `Data Atlas`)**와 **② 결정론적 시뮬레이션·렌더링 실행 루프(`engine_runtime::bridge` + Zero-Step Auto-Cook Watcher)** 양쪽 모두에서 **정량 검증 수치(JSON) + 시각/청각 지표 + Dry-run/롤백 안전장치**를 즉시 돌려받도록 설계합니다.
@@ -124,7 +124,7 @@ flowchart TD
 
 ---
 
-## 3. 확정 아키텍처 의사결정 기록 (ADR-001 ~ ADR-008)
+## 3. 확정 아키텍처 의사결정 기록 (ADR-001 ~ ADR-010)
 
 | ID | 주제 | 결정 사항 | 근거 및 영향 |
 | :--- | :--- | :--- | :--- |
@@ -136,6 +136,8 @@ flowchart TD
 | **ADR-006** | 리소스 제작 3원화 & 9-크레이트 통합 | **① Blender(`mesh`/`model`/`effect(fx)`/`game_scene`/`scenario`) · ② 스키마 텍스트 + 웹 브라우저 데이터 시각화(`Data Atlas`) · ③ 선언형 UI(`SlotMap` + Python 텍스처 스크립트)** 및 **9-크레이트 도메인 통합** | 3D·공간·타임라인은 Blender 시각 뷰포트에서 작업하고, 비공간 `game_data`/메타데이터는 Blender 없이 초고속 텍스트 편집 + 웹 시각화(`Data Atlas`)로 처리하여 개인 개발 이터레이션·퀄리티·AI 효율 극대화 |
 | **ADR-007** | 네이티브 우선 & 보안 스트리밍/업로드/멀티플레이 | **네이티브 Vulkan 1.3 (`ash`) 유지** + **`VirtualAssetIo`(`rustls` TLS 1.3 + `ed25519` 서명 매니페스트 + `BLAKE3` 청크 검증 + Data-Only 안전 디코더)** + **3rd-Party `quinn` QUIC/멀티플레이 경계(`(Tick, PlayerId, InputFrame)`)** | 브라우저(`WebGPU`/`wasm32`) 제약(캐시 용량·Bindless/RayQuery 손실·CORS/WebRTC TURN) 없이 더 강력한 보안과 런타임 다운로드·업로드·스트리밍 즉시 플레이·소규모 멀티플레이 달성 |
 | **ADR-008** | `Hybrid SimWorld` · 멀티스레딩 · 차세대 렌더 · 다장르 | **Hybrid SimWorld(`hecs` + `Typed Resources` + `SlotMap`)**, **3단 결정론 멀티스레딩(2-Frame Ring + `rayon` Gather-Apply + Async Transfer)**, **`Hi-Z Prepass + GPU-Driven Clustered Forward+` + Froxel Volumetrics**(+선택형 `3DGS`/`RayQuery`), **3계층 NPC AI**, **5장르(`RPG/FPS/RTS/2D/Flight`) 공통 규약** | 순수 ECS 과설계와 전통 G-Buffer 제약을 피하고, 대규모/비행 좌표 정밀도(`Camera-Relative`), 2D/반투명/스타일라이즈드 혼합, AI 업스케일러(Motion Vector/Jitter), 결정론 병렬성을 첫 셰이더/커널부터 보장 |
+| **ADR-009** | 확장성 & 런타임 동적 재구성 | **고정 페이즈 `SimPlugin`/`SimSchedule` + `BehaviorRegistry` 전략 핫스왑 + `RenderFeature` 선언형 그래프 노드 + 세대 캐시형 `TuningParam<T>`** (`dlopen` `.dll`/`.so` 핫로드 미채택) | Rust ABI 불안정·`TypeId` 붕괴·`unsafe` 위반·Data-Only 보안 침해 없이 런타임 시스템 ON/OFF, 이동/카메라/AI 전략 교체, 패스 재컴파일, 파라미터·SPIR-V 즉시 핫리로드 달성 |
+| **ADR-010** | 스트리밍 캐시 · 로딩 · 무튀김 LOD | **3계층 스트리밍 캐시(`L3 Disk CAS` ↔ `L2 RAM Epoch Queue` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`) + 4-Lane 로딩 스레드 + 무튀김 LOD(`SSE ±10%` 히스테리시스 + `STBN` 디더 크로스페이드 + `CDLOD` 모핑 + `meshopt` `LOD0..3`/`HLOD`/Octahedral Impostor)** | 다운로드 스트리밍 기반 오픈월드에서 프레임 드랍(`0ms`), 대역폭/OOM 폭주, 지형 낙하, LOD 팝핑·경계 깜빡임 원천 차단 |
 
 ---
 
@@ -159,31 +161,31 @@ ubuntunux-engine/
 │   │   └── core_schema         # [구현 완료] EngineCommand, EngineQuery, Diagnostic, Tuning, RenderFramePacket (+ Phase 0-B: VirtualAssetIo 읽기 전용 트레이트 경계)
 │   │
 │   ├── [Layer 1: Pure Sim & Gameplay Kits — GPU/Window/Audio/IO 의존성 0%]
-│   │   ├── sim_world           # [구현 완료] Hybrid SimWorld 기반(향후 Typed Resources, RelationTable, InputFrame, Sim/Cosmetic 분리 확장)
+│   │   ├── sim_world           # [구현 완료] Hybrid SimWorld 기반 + 향후 SimPlugin/SimSchedule, BehaviorRegistry, Typed Resources, RelationTable, InputFrame, Sim/Cosmetic 분리
 │   │   └── sim_kits            # [예정] 내부 모듈로 응집:
-│   │       ├── spatial         #   CPU HeightField(Hole Mask + LOD0 bilinear), Static/Dynamic BVH, ChunkCoord
+│   │       ├── spatial         #   CPU HeightField(Hole Mask + LOD0 bilinear), Static/Dynamic BVH, ChunkCoord, WorldCellStreamer(안전 바닥 락)
 │   │       ├── physics         #   rapier3d 브릿지: 복합 회전 콜리전, 본-캡슐 히트박스, 더블버퍼 래그돌, 아이템 CCD
 │   │       ├── navigation      #   NavGrid, dirty-rect NavBaker, A* + LOS, NavAgent, RTS FlowField/Boids 슬롯
-│   │       ├── motor           #   6-DoF 쿼터니언 회전, 지상/경사/점프/수영/비행 모터 & 스프링 암 카메라
-│   │       ├── agent_ai        #   3계층 AI: UtilityBrain+Micro-Neural, NpcMind, Storylet/GOAP, Smart Affordance
+│   │       ├── motor           #   6-DoF 쿼터니언 회전, 지상/경사/점프/수영/비행 모터 & 스프링 암 카메라 (전략 핫스왑)
+│   │       ├── agent_ai        #   StoneAge 진화형 NPC AI 6대 서브시스템(dna, synapse/LTP, self_monitor, volition, utility_scorer+play_pattern+wardrobe, mind+storylet+somatic)
 │   │       ├── scenario        #   Timeline, Track, 컷신/액터 ControlMode 격리
 │   │       ├── coop            #   다자간 동기화 액션 슬롯 & 포즈 핸드오버 상태 머신
 │   │       └── ui_core         #   SlotMap 2-Pass 위젯 트리, 둥근 부모 영역 마스크 보존, 포커스, 로컬라이제이션
 │   │
 │   ├── [Layer 2: Engine Render & Runtime Shell (Native-First)]
-│   │   ├── engine_render       # [예정] rhi / rhi_vk(Vulkan 1.3 DynamicRendering, Sync2, Bindless, Async Transfer Queue, GpuProfiler)
-│   │   │                       #        render_graph(Camera-Relative, Depth/Thin Prepass Hi-Z, GPU-Driven Clustered Forward+, Motion Vector/Jitter),
+│   │   ├── engine_render       # [예정] rhi / rhi_vk(Vulkan 1.3 DynamicRendering, Sync2, gpu-allocator VRAM 서브할당, Bindless, Async Transfer Queue, GpuProfiler)
+│   │   │                       #        render_graph(RenderFeature 플러그인, Camera-Relative, Hi-Z Prepass, GPU-Driven Clustered Forward+, SSE+STBN 디더/CDLOD/HLOD/Impostor, Motion Vector/Jitter),
 │   │   │                       #        passes/*(Froxel Volumetrics, DDGI-lite/GTAO, Master-Pose/소켓, SpriteBatch/TileChunk, 선택형 3DGS/RayQuery,
 │   │   │                       #                 온디맨드 RT/Mural, Emissive, PixelArt, Ocean, Atmosphere, Landscape, Grass, FX), font(한글 자동감지·4x dilation)
-│   │   └── engine_runtime      # [예정] vfs(VirtualAssetIo 구현체: LocalFs/PakChunk/HTTP rustls+ed25519+BLAKE3 스트리밍 & 보안 업로드, Placeholder 스왑),
+│   │   └── engine_runtime      # [예정] vfs(VirtualAssetIo 구현체: L3 Disk CAS LZ4/BLAKE3 + L2 Epoch 우선순위/취소 큐 + Mip-Tail-First HTTP rustls/ed25519 + 4-Lane 로딩 & 보안 업로드),
 │   │                           #        platform(winit, 커서 그랩 해제, 멀티 게임패드), audio(kira/cpal 3D + 공간 인스턴스),
 │   │                           #        net(선택형 quinn QUIC / renet / ggrs 어댑터 슬롯), watcher(Zero-Step 자동 증분 쿠킹),
 │   │                           #        bridge(MCP/JSON-RPC/WebSocket, Blender Live-Link, 실입력 자동화/워치독, 핫리로드)
 │   │
 │   └── [Layer 3: Pipeline, CLI & Game]
-│       ├── engine_pipeline     # [예정] asset_db(BLAKE3 manifest/태그/역참조 DAG), cook_3d(mesh.ingest_raw/.hfield),
-│       │                       #        cook_tex(PBR/ORM/BCn DDS), cook_audio(Hybrid Foley+.scd NRT/LUFS/루프 분석),
-│       │                       #        cook_shd(Slang+GLSL->SPIR-V+spirq), atlas(Data Atlas JSON/HTML 생성기)
+│       ├── engine_pipeline     # [예정] asset_db(BLAKE3 manifest/ed25519 서명/태그/역참조 DAG), cook_3d(mesh.ingest_raw/meshopt LOD0..3/HLOD/Octahedral Impostor/.hfield),
+│       │                       #        cook_tex(PBR/ORM/Mip-Tail-First BCn DDS), cook_audio(Hybrid Foley+.scd NRT/LUFS/루프 분석),
+│       │                       #        cook_shd(Slang+Compute/PostFX GLSL->SPIR-V+spirq), atlas(Data Atlas JSON/HTML 생성기)
 │       ├── engine_cli          # [Phase 0-A 구현] dump-schemas / headless-sim / inspect-fixtures (+ 향후 offscreen-shot, mcp-asset, atlas, sim-balance)
 │       └── game_next           # [예정] 차기작 도메인 모듈(domain, Headless 가능) + 실행 진입점(app)
 │
@@ -251,7 +253,7 @@ ubuntunux-engine/
 
 ### 웹 브라우저 `Data Atlas` 핵심 뷰 (Phase 1 구축, 서버리스 정적 HTML 및 로컬 서버 겸용)
 1. **에셋 갤러리 & 역참조 그래프 뷰:** 썸네일/턴어라운드 PNG, 삼각형/본/콜리전/VRAM 배지, 태그 필터 검색, 수정 시 영향 범위(`--impact`) 인터랙티브 DAG 그래프.
-2. **게임 데이터 & 밸런스 뷰:** 아키타입 상속 트리, 아이템/스킬/프롭 비교 테이블, 테크·레시피·스토리렛 노드 그래프, Utility AI 응답 커브 플롯, `SimWorld sim-balance` TTK/승률/자원 소모 차트.
+2. **게임 데이터 · 밸런스 · NPC AI 뷰:** 아키타입 상속 트리, 아이템/스킬/프롭 비교 테이블, 테크·레시피·스토리렛 노드 그래프, Utility AI 응답 커브 플롯, **`NeuralMemoryGraph` 시냅스 / 8대 `AffectDrive` 레이더 / `Volition` 임계치 인스펙터**, `SimWorld sim-balance` TTK/승률/자원 소모 차트.
 3. **오디오 오디션 & 음향 분석 뷰:** `<audio>` 즉시 재생, 파형 및 루프 Zero-Crossing 경계 확대 그래프, 3대역 스펙트럼·LUFS/TruePeak 게이지, 원본 `.scd` 레시피 열람.
 4. **로컬라이제이션 & 진단 보드:** EN/KR 키 병렬 대조표 및 `Diagnostic`(Error/Warning/Info + `fix_hint`) 필터 보드.
 
@@ -304,3 +306,67 @@ ubuntunux-engine/
 2. **6-DoF 쿼터니언 회전 적분:** 피치 ±90° 수직 상승/360° 롤 기동에서 짐벌락 원천 차단.
 3. **`Camera-Relative Rendering` (Phase 0-B 첫 셰이더부터 필수):** `SimWorld::extract_render_packet` 단계에서 CPU가 정수 `ChunkCoord(i32×3)` 차이 또는 `f64`로 `(world_pos - camera_pos)`를 **먼저 계산한 뒤 `f32`로 변환**해 `RenderFramePacket`과 GPU 셰이더에 전달합니다 (`f32` 선변환 후 뺄셈 금지). 이를 통해 100km+ 대규모/비행 월드 좌표 떨림을 제거합니다.
 4. **2D / HD-2D 1급 지원:** `RenderFramePacket`에 **`SpriteBatch` / `TileChunk`**(Y-Sort, Z-Layer, 픽셀 스냅)와 직교 카메라(`orthographic_lh_reverse_z_vk`)를 기본 포함하고, `sim_kits` 내 `NavGrid` / `FlowField+Boids` / `Aerodynamics`는 장르별로 선택 조합합니다.
+
+---
+
+## 9. 확장성 및 런타임 동적 재구성 아키텍처 (`ADR-009`)
+
+기능 추가와 런타임 중 변경을 쉽게 만들면서도 `unsafe_code = "forbid"`, `BLAKE3` 결정론, `ADR-007` Data-Only 보안을 훼손하지 않기 위해 **3중 추상화**를 채택합니다. (`dlopen` `.dll`/`.so` 동적 로드는 Rust ABI 불안정·`hecs` `TypeId` 불일치·보안 위반 때문에 배제)
+
+1. **고정 페이즈 `SimPlugin` & `SimSchedule` (`sim_world`):**
+   - `step()` 하드코딩을 제거하고 결정론적 8페이즈 파이프라인(`InputIngest → PreSimSnap → AiPerception → AiDecision → GameplayRules → MotorAndPhysics → PostSimReconcile → FrameExtract`)으로 분리합니다.
+   - 모든 시스템은 고유 ID, 등록 페이즈, 런타임 ON/OFF 플래그(`EngineCommand`), CPU 소요 시간 텔레메트리를 가지며 새 기능은 `SimPlugin` 구현만으로 추가됩니다.
+2. **런타임 전략 핫스왑 (`BehaviorRegistry` + 세대 캐시형 `TuningParam<T>`):**
+   - 이동 모드(`Ground`, `Swim`, `Climb`, `Flight6DoF`, `Ragdoll`), 카메라 리그(`SpringArm`, `FirstPerson`, `RtsTopDown`, `CinematicTrack`), AI 스코어러를 전략 트레이트/열거형 레지스트리에 등록해 실행 중 엔티티 단위로 즉시 교체합니다.
+   - `TuningParam<T>` 핸들은 `TuningStore` 세대 카운터가 바뀔 때만 갱신(`O(1)` 읽기)되어 `engine_runtime::bridge` / `studio_web`에서 즉시 튜닝됩니다.
+3. **선언형 `RenderFeature` 플러그인 노드 (`engine_render`):**
+   - `FroxelVolumetrics`, `FftOcean`, `Atmosphere`, `PixelArt16Bit`, `GaussianSplatPass`, `RayQueryGI`, `DebugOverlay`는 모두 `RenderFeature`(`declare_resources` + `record`)를 구현합니다.
+   - 기능 토글, 그래픽 품질 변경, `.spirv` 핫리로드 시 `RenderGraph`가 서브-밀리초로 재컴파일되며 미사용 Transient RT 메모리를 즉시 회수합니다.
+
+---
+
+## 10. 스트리밍 월드 캐시 · 4-Lane 로딩 · 무튀김(Zero-Pop) LOD 아키텍처 (`ADR-010`)
+
+런타임 다운로드 기반 오픈월드에서 **안정적인 캐시·로딩 스레드·매끄러운 LOD·높은 성능**을 보장하기 위한 현대적 표준 규약입니다.
+
+### 10.1 3계층 스트리밍 캐시 (`L3 ↔ L2 ↔ L1`)
+| 계층 | 구조 및 정책 | 핵심 효과 |
+| :--- | :--- | :--- |
+| **`L3` Disk CAS 캐시** | `ed25519` 서명 매니페스트 + `BLAKE3` 청크 검증 + `LZ4`/`Zstd` 압축 저장 + 원자적 `temp → rename` 저널 + 필수 에셋 핀(Pin) + LRU/LFU 디스크 상한 | 크래시 안전, 변조 차단, 재실행 시 즉시 히트 |
+| **`L2` RAM 우선순위 & 취소 큐** | 매 프레임 **`Screen-Space Solid Angle` + 카메라 이동 벡터 예측 원뿔(Velocity Cone)**로 점수 재계산. **Epoch 태그**로 시야 이탈·오래된 요청을 디코드/업로드 전 즉시 취소 | 고속 이동/텔레포트 시 대역폭·워커 스래싱 방지 |
+| **`L1` VRAM 서브 할당 풀** | `gpu-allocator`로 `64~256MB` 블록 서브 할당 + 프레임당 전송 바이트 상한 + `N`-프레임 펜스 지연 해제 + **Mip-Tail-First DDS(`≤ 64×64` 기본 내장, 상위 밉만 스트리밍 후 `VkTimelineSemaphore` Bindless 원자적 스왑)** | 런타임 `vkAllocateMemory` 스터터 `0ms`, 검은 텍스처/팝핑 제거 |
+
+### 10.2 4-Lane 락-프리 로딩 스레드 파이프라인
+1. **Lane 1 (`NetIO`):** `quinn` QUIC / HTTP Range 멀티플렉싱 다운로드, 우선순위 선점(Preemption), 이어받기.
+2. **Lane 2 (`Decode/Decompress Pool`):** 크기 제한(Bounded) RAM 백프레셔를 갖는 `LZ4`/glTF/BCn/Ogg 워커 풀(OOM 버스트 방지).
+3. **Lane 3 (`Vulkan Dedicated Transfer Queue`):** 스레드 로컬 `VkCommandPool`(`VK_QUEUE_TRANSFER_BIT`) + `VkTimelineSemaphore` + `Synchronization2` 큐 패밀리 소유권 이전(렌더 스레드 대기 `0ms`).
+4. **Lane 4 (`WorldCellStreamer` + 물리 바닥 안전 락):** 고해상도 비주얼보다 `.hfield`/`CollisionBVH`를 예측 원뿔 따라 선행 스트리밍하며, 극단적 속도/텔레포트 미로딩 구간 진입 시 해석적/저해상도 베이스 지형으로 클램프해 **낙하 버그를 원천 차단**합니다.
+
+### 10.3 무튀김(Zero-Pop) 최신 LOD 4대 기법
+1. **`SSE`(Screen-Space Error) + `±10%` 히스테리시스 데드밴드:** 단순 거리 기준 대신 화면 픽셀 오차로 LOD를 선택하고 경계 왕복 깜빡임을 제거합니다.
+2. **`STBN`(Spatio-Temporal Blue-Noise) 스크린 도어 디더 크로스페이드(`0.25~0.4s`):** 전환 프레임 동안 구/신 LOD를 상호 보완 블루노이즈 알파 마스크로 `Hi-Z Prepass + Clustered Forward+`에 동시 렌더해 반투명 정렬 비용 없이 자연스럽게 녹아들게 전환합니다.
+3. **`CDLOD` 지형 정점 지오모핑:** 지형 클립맵 링 경계에서 버텍스 셰이더가 높이와 격자를 연속 모핑하여 균열·지형 팝핑을 `0%`로 낮춥니다.
+4. **`meshopt` 시임 잠금 `LOD0..3` + 셀 `HLOD` + Octahedral Impostor:** 쿠커(`cook_3d`)가 노멀/UV 시임을 보존해 자동 LOD를 굽고, 중거리 프롭 클러스터는 단일 드로우콜 `HLOD`로 병합하며, `500m~50km` 숲/랜드마크는 노멀·깊이 패럴랙스 Octahedral Impostor 아틀라스로 렌더링합니다.
+
+---
+
+## 11. `StoneAge` 진화형 NPC AI 6대 서브시스템 규격 (`sim_kits::agent_ai`)
+
+`StoneAge @ 3b7015cf`의 `behavior/`(`32,591 LOC`, 2026-12-26~27 최신 개선 포함)를 GPU/IO 의존성 0%의 **단일 파일 `≤ 600 LOC` 모듈 6종**으로 분리·이식합니다.
+
+1. **`dna.rs` (`AgentDna` — 선천 기질 & 생리):**
+   - 대사/피로/추위 민감도/통증 내성/자연 치유율 + 기질 축(`nurturing`, `curiosity`, `caution`, `attachment`, `autonomy`, `resilience`) + 시냅스 학습률(`plasticity`). 텍스트 `.data` 프로필 상속(`merge_with_base`) 및 실시간 핫리로드.
+2. **`synapse.rs` + `interpreter.rs` (`NeuralMemoryGraph` & 수면 공고화):**
+   - 자극과 행동 사이의 은닉 호르몬 계층인 **8대 `AffectDrive`**(`Survival`, `Safety`, `Warmth`, `Bond`, `Caregiving`, `Mastery`, `Rest`, `Distress`).
+   - 부호 있는 **`SynapseEdge`**(`stimulus → AffectDrive`) 및 **`ActionSynapseEdge`**(`AffectDrive → Desire`), 습관화 감쇠(Habituation), 수면 중 가지치기(Pruning), 그리고 인생 사건(상처·구조·소중한 선물)을 영구 기억시키는 **장기 강화(`LTP`, `_is_permanent`)**.
+3. **`self_monitor.rs` (`SelfMonitor` — 원심 복사 피드백 루프):**
+   - 행동 개시 시 내감 스냅샷(`InteroceptiveSnapshot`)과 기대 완화량(`expected_relief`)을 갖는 `ActionEpisodeTrace`를 기록하고, 진행 중/완료/중단 시점의 실제 상태 변화를 평가해 시냅스 가중치를 자율 보정합니다(무용감 습관화, 위안 포화, 안심 감소).
+4. **`volition.rs` (`VolitionEvaluator` — 자율 의지 & 설명 가능한 거절):**
+   - 감정 벡터·DNA·유대/신뢰·배고픔/피로·위험도를 종합해 `_compliance` vs `_resistance`를 저울질하고 **`AcceptWarm | AcceptReluctant(VolitionReason) | Refuse(VolitionReason)`**을 반환합니다.
+   - `RecentRefusalState`가 직전 거절 맥락과 반복 요구 횟수를 기억해 재요청 저항/마지못한 양보 및 후속 대화의 거절 이유 설명을 생성합니다.
+5. **`utility_scorer.rs` + `play_pattern.rs` + `wardrobe.rs` (5중 점수 융합 · 리듬 · 개인 취향):**
+   - **`G_capability × M_growth × M_goal × M_memory × M_neural`** 5중 곱셈 융합.
+   - 깜빡임 방지 리듬(`commitment_plateau_sec`, `inertia_bonus`, `reaction_delay_sec`, 일주기/수면 관성 커브, `Rest Sanctuary` 휴식 보호 게이트), 플레이어 반복 행동 학습(`PlayPatternTracker`), 그리고 **날씨·맥락·유대·도덕 축·감성 가치 기반 개인 옷장/선물 장착 AI(`EquipNow` vs `KeepInInventory`)**.
+6. **`mind.rs` + `storylet.rs` + `somatic.rs` (전역 기억 · 스토리렛 · 비언어 신체 표현):**
+   - 씬 전환을 넘어 유지되는 `NpcMind`(`OffMapSimState` 외출 시뮬, `BodyHistoryState` 상처/흉터 외형 각인, `GoalHierarchy`, 소지품 인계), 감정 밸런스 기반 **`StoryletDirector`**(`EverydayWarmth / Friction / Milestone / Crisis`, `AmbientBeat` 다자 안무·`_released_actor_keys` 핸드오프 vs `ScenarioEpisode`, `ControlMode` 완전 격리).
+   - **Somatic & 무대사(Zero-Dialogue) 계층:** 전방 FOV 시선(`115°/s`, 후방 반구 감쇠), 우선순위 스택형 `SplitFaceExpression`, 이동 가능 상체 표현 레이어, **`?` 요청 vs `!` 초대** 아이콘/음성 말풍선(중복 제거 & 우선순위 타이머 가드).

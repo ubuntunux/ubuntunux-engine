@@ -3,7 +3,7 @@
 이 저장소에서 수행하는 모든 작업은 아래 **작업 완료 4단계 게이트**와 **핵심 아키텍처 불변식**을 반드시 준수합니다.
 
 상세 설계 및 로드맵은 다음 문서를 기준으로 합니다.
-- 아키텍처 설계서: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (ADR-001 ~ ADR-008 포함)
+- 아키텍처 설계서: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (ADR-001 ~ ADR-010 포함)
 - 상세 구현 계획서: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 
 ---
@@ -71,4 +71,6 @@
 - **ADR-005:** AI 주도 구현·검증 + 마일스톤 아키텍처 브리핑 & 리뷰
 - **ADR-006:** 리소스 제작 3원화(Blender: `mesh`/`model`/`effect(fx)`/`game_scene`/`scenario`, 스키마 텍스트 + 웹 브라우저 `Data Atlas`: 비공간 `game_data`/메타데이터/2D 스프라이트·타일, 선언형 `SlotMap` + Python 스크립트: UI) 및 엔진 9-크레이트(+ `game_next`) 통합 토폴로지
 - **ADR-007:** 네이티브 Vulkan 1.3 우선 + 보안 스트리밍(`VirtualAssetIo` 트레이트 하위 경계 정의 + `engine_runtime::vfs` 구현체: `rustls` TLS 1.3 + `ed25519` 서명 매니페스트 + `BLAKE3` 청크 + Data-Only, 직접 `std::fs` 금지) + `quinn`/`renet`/`ggrs` 멀티플레이 경계(`(Tick, PlayerId, InputFrame)`; 크로스-ISA RTS 락스텝은 `enhanced-determinism` 별도 활성)
-- **ADR-008:** `Hybrid SimWorld`(`hecs` + `Typed Resources` + `SlotMap` + Sim/Cosmetic 분리), 3단 결정론 멀티스레딩(2-Frame Ring + `rayon` Read-Only Gather→정렬→순차 Apply + Async Transfer), `Hi-Z Prepass + GPU-Driven Clustered Forward+` + Froxel Volumetrics + **CPU 계산 `Camera-Relative Rendering`**, 3계층 NPC AI, 5장르(`RPG/FPS/RTS/2D/Flight`) 공통 규약
+- **ADR-008:** `Hybrid SimWorld`(`hecs` + `Typed Resources` + `SlotMap` + Sim/Cosmetic 분리), 3단 결정론 멀티스레딩(2-Frame Ring + `rayon` Read-Only Gather→정렬→순차 Apply + Async Transfer), `Hi-Z Prepass + GPU-Driven Clustered Forward+` + Froxel Volumetrics + **CPU 계산 `Camera-Relative Rendering`**, `StoneAge` 진화형 NPC AI 6대 서브시스템(`dna`, `synapse`/LTP, `self_monitor`, `volition`, `utility_scorer`+`play_pattern`+`wardrobe`, `mind`+`storylet`+`somatic`), 5장르(`RPG/FPS/RTS/2D/Flight`) 공통 규약
+- **ADR-009:** 확장성 & 런타임 동적 재구성 — 고정 8페이즈 `SimPlugin`/`SimSchedule`, `BehaviorRegistry` 전략 핫스왑, 선언형 `RenderFeature` 노드, 세대 캐시형 `TuningParam<T>` (`dlopen` 미채택)
+- **ADR-010:** 3계층 스트리밍 캐시(`L3 Disk CAS` ↔ `L2 Epoch 취소·예측 큐` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`) + 4-Lane 로딩(바닥 안전 락 포함) + 무튀김 LOD(`SSE ±10%`, `STBN` 디더 크로스페이드, `CDLOD` 모핑, `meshopt` `LOD0..3`/`HLOD`/Octahedral Impostor)

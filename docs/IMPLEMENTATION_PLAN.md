@@ -1,6 +1,6 @@
-# ubuntunux-engine 상세 구현 계획서 (v2.1)
+# ubuntunux-engine 상세 구현 계획서 (v2.2)
 
-본 문서는 [ARCHITECTURE.md](ARCHITECTURE.md)의 **엔진 9-크레이트(+ `game_next`) 토폴로지 · 리소스 제작 3원화 · 웹 `Data Atlas` · 네이티브 보안 스트리밍(`VirtualAssetIo`) · `Hybrid SimWorld` · `Clustered Forward+` · 다장르 규약**을 **Tracer Bullet + Always-Green** 전략으로 구현하기 위한 단계별 실행 계획과 자동화 완료 검증 게이트(Exit Gate)를 정의합니다.
+본 문서는 [ARCHITECTURE.md](ARCHITECTURE.md)의 **엔진 9-크레이트(+ `game_next`) · 리소스 제작 3원화 · 웹 `Data Atlas` · 런타임 플러그인/핫스왑(`ADR-009`) · 3계층 스트리밍 캐시/4-Lane 로딩/무튀김 LOD(`ADR-010`) · `StoneAge` 진화형 NPC AI 6대 서브시스템**을 **Tracer Bullet + Always-Green** 전략으로 구현하기 위한 단계별 실행 계획과 완료 검증 게이트를 정의합니다.
 
 ---
 
@@ -70,11 +70,11 @@ flowchart LR
 - **목표:** 대량 이식 전에 에셋 DB/쿠커/MCP 서버, **사람이 브라우저로 확인하는 `Data Atlas`**, 그리고 **파일 저장 즉시 반영되는 Auto-Cook Watcher + 최소 `winit` 프리뷰 핫리로드**를 먼저 개통합니다.
 - **작업 목록:**
   1. **`engine_pipeline::asset_db`:** `BLAKE3` 기반 `asset_manifest.json`(+ **`ed25519` 서명 포맷 및 Content-Addressed 캐시 규격**), 태그 카탈로그(실측 치수·삼각형·본·콜리전·VRAM 자동 기록), 다단계 역참조 DAG, `--impact` 드라이런 및 롤백.
-  2. **`engine_runtime::vfs` (`VirtualAssetIo` 구현체):** `LocalFsProvider` / `PakChunkProvider` / **`HttpCdnStreamCache`(`rustls` TLS 1.3 + `ed25519` + `BLAKE3` 검증 + Data-Only 크기 한도 + LRU)** 구현 및 내장 Placeholder(1×1 색상·바운딩 프록시·무음) 스왑.
-  3. **`engine_pipeline::cook_tex`:** PBR 알베도/노멀 물리 범위 감사기 + `ORM` 채널 패커(`*.pack.json`) + `BC7`/`BC5`/`BC4`/`RGBA8` DDS 쿠킹 + VRAM 전/후 리포트.
+  2. **`engine_runtime::vfs` (`VirtualAssetIo` 구현체):** `LocalFsProvider` / `PakChunkProvider` / **`HttpCdnStreamCache`(`rustls` TLS 1.3 + `ed25519` + `BLAKE3` 검증 + Data-Only 크기 한도)**, **`L3` `LZ4`/`Zstd` 원자적(`temp→rename`) 디스크 캐시 + LRU/LFU 상한**, **`L2` Epoch 취소·속도 예측 원뿔 우선순위 큐**, **4-Lane 락-프리 로딩 파이프라인**, 내장 Placeholder 스왑.
+  3. **`engine_pipeline::cook_tex`:** PBR 알베도/노멀 물리 범위 감사기 + `ORM` 채널 패커(`*.pack.json`) + **`Mip-Tail-First` `BC7`/`BC5`/`BC4`/`RGBA8` DDS 쿠킹(`≤ 64×64` 기본 내장 테일)** + VRAM 전/후 리포트.
   4. **`engine_pipeline::cook_audio`:** WAV/OGG 디코더 + **하이브리드 레이어 `.bank` 스키마(`Transient Foley` + `SuperCollider .scd` NRT `sclang` 합성 레이어)** + 음향 텔레메트리(`integrated_lufs`, `true_peak_dbtp`, `crest_factor_db`, `dc_offset`, 3대역 에너지 비율, 루프 Zero-Crossing 클릭 오차) + 목표 라우드니스/스펙트럼 정규화 & Ogg/Opus 쿠킹.
   5. **`engine_cli mcp-asset`:** stdio MCP 프로토콜로 `asset.search`, `asset.impact_dry_run`, `asset.rollback`, `texture.inspect_and_cook`, `audio.analyze_and_cook`, `shader.verify` 노출.
-  6. **웹 브라우저 `Data Atlas` (`tools/visualize_data.py` + `engine_cli atlas`):** 서버리스 정적 HTML 및 로컬 웹 서버 양쪽을 지원하며 ① 에셋 갤러리·역참조 DAG, ② `game_data` 아키타입 상속 트리·테이블·레시피/테크/스토리렛 그래프·AI 커브 플롯·2D 스프라이트/타일 프리뷰, ③ 오디오 `<audio>` 청음기·파형/루프 경계·스펙트럼/LUFS 게이지, ④ EN/KR 로컬라이제이션 대조표 및 `Diagnostic` 보드 제공.
+  6. **웹 브라우저 `Data Atlas` (`tools/visualize_data.py` + `engine_cli atlas`):** 서버리스 정적 HTML 및 로컬 웹 서버 양쪽을 지원하며 ① 에셋 갤러리·역참조 DAG, ② `game_data` 아키타입 상속 트리·테이블·레시피/테크/스토리렛 그래프·AI 커브/시냅스/`AffectDrive`/`Volition` 인스펙터·2D 스프라이트/타일 프리뷰, ③ 오디오 `<audio>` 청음기·파형/루프 경계·스펙트럼/LUFS 게이지, ④ EN/KR 로컬라이제이션 대조표 및 `Diagnostic` 보드 제공.
   7. **조기 개발 루프 (`engine_runtime` 최소판):** 최소 `winit` 프리뷰 창 + **`watcher`(파일 감시 `0.1~0.3s` `BLAKE3` 증분 자동 쿠킹)** + **`bridge` 최소판**(실행 중 `.dds`/`.spirv`/`.data`/`.bank` 무중단 핫리로드).
 - **완료 검증 게이트 (Exit Gate):**
   - `StoneAge/resources/` 전체 에셋 스캔·역참조 쿼리·셰이더 리플렉션이 1초대 완료
@@ -88,12 +88,18 @@ flowchart LR
 
 - **목표:** GPU 없이 지형·물리·길찾기·이동·자율 AI·시나리오·밸런스 시뮬레이션이 초당 수만 틱으로 돌아가게 합니다.
 - **작업 목록 (`sim_world` 확장 + `crates/sim_kits` 내부 모듈 + `engine_pipeline::cook_3d` 지형 사이드카):**
-  0. **`Hybrid SimWorld` 업그레이드 (`ADR-008`):** `Typed World Resources`, 명시적 `RelationTable`, **`(Tick, PlayerId, InputFrame)` 멀티플레이/리플레이 입력 버퍼**, **`Sim` vs `Cosmetic` 월드 분리**, **`rayon` Read-Only 병렬 Gather → ID 정렬 → 순차 Apply 헬퍼**, **Smart Object Affordance 태그**.
-  1. `spatial`: `.gltf` 지형 → CPU 이중선형 LOD0 `.hfield`(**`Hole Mask` 동굴 구멍 지원**), `CollisionBVH`, `_camera_collision` 레이어, 대규모/비행 월드용 `ChunkCoord(i32×3) + LocalOffset(f32×3)`.
+  0. **`Hybrid SimWorld` + `SimPlugin` / `SimSchedule` (`ADR-008`, `ADR-009`):** 고정 8페이즈 스케줄(`InputIngest → PreSimSnap → AiPerception → AiDecision → GameplayRules → MotorAndPhysics → PostSimReconcile → FrameExtract`), 시스템별 런타임 ON/OFF & CPU 타이밍, **`BehaviorRegistry` 전략 핫스왑**, 세대 캐시형 **`TuningParam<T>`**, `Typed World Resources`, `RelationTable`, **`(Tick, PlayerId, InputFrame)` 입력 버퍼**, **`Sim` vs `Cosmetic` 분리**, **`rayon` Read-Only Gather → 정렬 → 순차 Apply**, **Smart Object Affordance 태그**.
+  1. `spatial`: `.gltf` 지형 → CPU 이중선형 LOD0 `.hfield`(**`Hole Mask` 동굴 구멍 지원**), `CollisionBVH`, `_camera_collision` 레이어, 대규모/비행 월드용 `ChunkCoord(i32×3) + LocalOffset(f32×3)`, **`WorldCellStreamer` (예측 원뿔 선행 스트리밍 + 물리 바닥 안전 락)**.
   2. `physics` (`rapier3d`): 회전 복합 콜리전, 레이어 마스크, 본-캡슐 히트박스(+FPS 리와인드 스냅샷 슬롯), 속도 게이트 CCD/구름 저항, 제로-할당 더블버퍼 래그돌 솔버(적응형 이터레이션, CoM 토크/채찍질/바운스, 동결 재동기화 스킵, 분리된 IK 팔로워 잠금).
   3. `navigation`: `NavGrid`, dirty-rect `NavBaker`, A* + LOS, `NavAgent`, 고립 구역(`NAV_ISLAND_DETECTED`) 진단기 + **RTS용 `FlowField`/Boids 군집 모듈 슬롯**.
-  4. `motor`: **6-DoF 쿼터니언 회전 적분**, 지상·경사·점프·수영·비행(Aerodynamics 슬롯) 이동 물리, `Controller(PlayerId) ↔ Pawn` 분리 및 스프링 암 카메라 충돌(`_camera_collision` + 동굴 천장 클램프).
-  5. `agent_ai`: `UtilityBrain`(스코어러·퍼셉션·시선·자기관찰 피드백·자발적 거절), `NpcMind`, `Neural`, `StoryletDirector` 안무 조율.
+  4. `motor`: **6-DoF 쿼터니언 회전 적분**, 지상·경사·점프·수영·비행(Aerodynamics 슬롯) 이동 물리, `Controller(PlayerId) ↔ Pawn` 분리 및 스프링 암 카메라 충돌(`_camera_collision` + 동굴 천장 클램프) — `BehaviorRegistry`로 런타임 전략 교체 가능.
+  5. `agent_ai` (`StoneAge @ 3b7015cf` 최신 6대 서브시스템 분리 이식, 각 파일 `≤ 600 LOC`):
+     - `dna`: 선천 생리/기질 DNA + `.data` 상속/핫리로드
+     - `synapse` + `interpreter`: 8대 `AffectDrive`, `SynapseEdge`/`ActionSynapseEdge`, 습관화 감쇠, 수면 가지치기, **`LTP`(`_is_permanent`) 영구 강화**
+     - `self_monitor`: `InteroceptiveSnapshot`/`ActionEpisodeTrace` **원심 복사 기대 완화량 평가 피드백 루프**
+     - `volition`: **`AcceptWarm / AcceptReluctant / Refuse`** + `RecentRefusalState` (반복 요구 저항 & 거절 이유 설명)
+     - `utility_scorer` + `play_pattern` + `wardrobe`: 5중 곱셈 융합(`G_cap×M_growth×M_goal×M_mem×M_neural`), 리듬/관성/`Rest Sanctuary`, 플레이어 습관 학습, **개인 옷장/선물 장착 AI**
+     - `mind` + `storylet` + `somatic`: 전역 `NpcMind`(`OffMapSimState`, 상처/흉터 외형 각인, 소지품 인계), 밸런스 페이싱 `StoryletDirector`(`AmbientBeat` 핸드오프 vs `ScenarioEpisode`), 전방 FOV 시선/`SplitFaceExpression`/상체 표현/무대사 `?` vs `!` 말풍선 가드.
   6. `scenario` & `coop`: 타임라인·트랙·`ControlMode` 격리 및 다자간 동기화 액션 상태 머신.
   7. **`engine_cli sim-balance`:** 아키타입 상속 순수 텍스트 `game_data`를 읽어 1,000회 병렬 전투/생존/경제 시뮬레이션(TTK, 승률, 자원 고갈 시점)을 0.1~1초 내 JSON 리포트로 출력하고 `Data Atlas` 차트와 연동.
 - **완료 검증 게이트 (Exit Gate):**
@@ -105,12 +111,13 @@ flowchart LR
 ### Phase 3: 선언적 RenderGraph · 조기 룩뎁(Look-Dev) · Slang/GLSL 피처 승격
 
 - **목표:** AI/외부 에셋을 최종 아트 디렉션 셰이딩 아래서 조기에 검수할 수 있도록 **통일 룩뎁/포스트프로세스를 앞당겨** 올리고, 나머지 검증된 렌더링 피처를 `engine_render` 위로 승격합니다.
-- **작업 목록 (`crates/engine_render`):**
-  1. `render_graph` 코어: **`Depth/Thin Prepass(Hi-Z) + GPU-Driven Indirect Culling + Clustered Forward+`** 메인 축, 자동 `Synchronization2` 배리어, Transient RT 풀, Bindless 텍스처 테이블, **`Camera-Relative Rendering`**, **Motion Vector(`prev_world_matrix`) + Reversed-Z Depth + Halton Jitter** 표준 출력(DLSS/FSR/XeSS 대응).
-  2. 피처 1 — PBR Static, 65-bone Skinned Animation, Master-Pose & **2D `SpriteBatch`/`TileChunk`** (`gltf` 로더, 상/하체 블렌딩, rest-delta 리타게팅, 마스터 포즈 동기화/동적 본 소켓, 후방 반구 에임 감쇠, 분리형 얼굴 아틀라스, 2D/HD-2D 직교 드로우 경로).
-  3. 피처 2 — **조기 통일 룩뎁 / 포스트프로세스 & 자연 지형:** 톤매핑, 자동 노출(황혼/야간 밸런스), **16-bit 픽셀아트 후처리 옵션(폴리지 외곽선·디더링)**, `Landscape`(`Hole Mask`), `Grass`, `Triplanar`.
-  4. 피처 3 — 그림자 · 대기 · 동적 라이팅 · 볼류메트릭 (CSM/DPSM 그림자, `Precomputed Atmosphere` 스카이 프로브, **경량 DDGI-lite Irradiance Probe Grid / GTAO Bent Normal**, **3D Froxel Volumetric Fog/Clouds/God-Rays**, 선택형 `VK_KHR_ray_query`).
-  5. 피처 4 — 바다 & 캐릭터/VFX/온디맨드 RT/선택형 3DGS (`FFT Ocean` + 빗방울 파문, `Character Face`, `Stylized FX`, Unlit Emissive `_emissive_*`, **온디맨드 오프스크린 타겟 `DynamicSurfacePass` / `CaveMural`**, **선택형 `GaussianSplatPass` 깊이 공유 노드**, Reverse-Z DoF).
+- **작업 목록 (`crates/engine_render` + `engine_pipeline::cook_3d`):**
+  1. `render_graph` & `rhi_vk` 코어: **`RenderFeature` 모듈형 플러그인 트레이트(런타임 패스 토글 & 서브-ms 재컴파일)**, **`L1` `gpu-allocator` VRAM 서브 할당 풀 + 프레임당 업로드 예산**, **`Depth/Thin Prepass(Hi-Z) + GPU-Driven Indirect Culling + Clustered Forward+`**, 자동 `Synchronization2` 배리어, Bindless 텍스처 테이블, CPU 계산 **`Camera-Relative Rendering`**, **Motion Vector + Reversed-Z Depth + Halton Jitter** 출력(DLSS/FSR/XeSS 대응).
+  2. **무튀김(Zero-Pop) Seamless LOD 파이프라인 (`ADR-010`):** `SSE` + `±10%` 히스테리시스, **`STBN` 블루노이즈 스크린 도어 디더 크로스페이드**, **`CDLOD` 지형 정점 지오모핑**, `cook_3d`의 **`meshopt` 시임 잠금 `LOD0..3` + 셀 `HLOD` + Octahedral Impostor 베이크**.
+  3. 피처 1 — PBR Static, 65-bone Skinned Animation, Master-Pose & **2D `SpriteBatch`/`TileChunk`** (`gltf` 로더, 상/하체 블렌딩, rest-delta 리타게팅, 마스터 포즈 동기화/동적 본 소켓, 후방 반구 에임 감쇠, 분리형 얼굴 아틀라스, 2D/HD-2D 직교 드로우 경로).
+  4. 피처 2 — **조기 통일 룩뎁 / 포스트프로세스 & 자연 지형:** 톤매핑, 자동 노출(황혼/야간 밸런스), **16-bit 픽셀아트 후처리 옵션(폴리지 외곽선·디더링)**, `Landscape`(`Hole Mask` + `CDLOD`), `Grass`, `Triplanar`.
+  5. 피처 3 — 그림자 · 대기 · 동적 라이팅 · 볼류메트릭 (CSM/DPSM 그림자, `Precomputed Atmosphere` 스카이 프로브, **경량 DDGI-lite Irradiance Probe Grid / GTAO Bent Normal**, **3D Froxel Volumetric Fog/Clouds/God-Rays**, 선택형 `VK_KHR_ray_query`).
+  6. 피처 4 — 바다 & 캐릭터/VFX/온디맨드 RT/선택형 3DGS (`FFT Ocean` + 빗방울 파문, `Character Face`, `Stylized FX`, Unlit Emissive `_emissive_*`, **온디맨드 오프스크린 타겟 `DynamicSurfacePass` / `CaveMural`**, **선택형 `GaussianSplatPass` 깊이 공유 노드**, Reverse-Z DoF).
 - **완료 검증 게이트 (Exit Gate):**
   - `StoneAge` 대표 씬(숲/해변/캐릭터) `offscreen-shot` 시 전 패스 GPU 타이밍 JSON 자동 수집, 골든 PNG SSIM 회귀 통과, VVL 에러 0건
 
@@ -140,6 +147,7 @@ flowchart LR
   4. `engine_runtime::bridge`, `net` & `engine_cli`: **실입력 플레이테스트 자동화, 폴리싱 워치독, 스왑체인 PNG 캡처, 노-치트 시나리오 러너**, 및 선택형 **3rd-Party `quinn` QUIC / `renet` / `ggrs` 멀티플레이 & 보안 업로드 검증**.
 - **완료 검증 게이트 (Exit Gate):**
   - 실입력 시나리오 러너 + 워치독이 실행 중인 게임에서 이동/상호작용/UI/핫리로드/스왑체인 캡처를 크래시·VVL 경고 없이 통과
+  - **4-Lane 스트리밍 스트레스 테스트** (고속 비행/텔레포트 셀 전환 시 Transfer 스톨 `0ms`, RAM 백프레셔/OOM 위반 `0건`, 바닥 낙하 `0건`, VVL 에러 `0건`) 통과
 
 ---
 
