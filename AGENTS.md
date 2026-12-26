@@ -42,12 +42,12 @@
    - **Phase 0-B ~ Phase 4 (Offscreen Renderer / MCP Resource Factory / Data Atlas):** 실제 `StoneAge` 픽스처로 `engine_cli offscreen-shot` 또는 `mcp-asset`을 실행하고, 생성된 PNG(및 2D `EntityId` BBox JSON)를 시각적으로 확인하며 Vulkan Validation Layer 에러 0건 및 GPU/오디오/텍스처 JSON 텔레메트리를 확인. Phase 1+에서 비-Blender 데이터/파이프라인 변경 시 `engine_cli atlas` / `tools/visualize_data.py` 웹 `Data Atlas` 출력도 함께 검증하고, 모션·전투·감각·AI 변경 시 `capture-filmstrip`, `replay-debug`, `ImpactSync`/`LocomotionFeel`/`FunProxyReport` 텔레메트리도 함께 검증.
    - **Phase 5+ (Interactive Runtime):** 인터랙티브 실행(윈도우/입력/오디오/UI/라이브 `engine_runtime::bridge` 핫리로드) 또는 자동화 시나리오 플레이 테스트로 실사용 흐름을 검증.
    - 임시 테스트 스크립트/출력 파일은 저장소 밖(`/tmp` 등)에 생성하고 검증 후 반드시 정리합니다.
-3. **Git 커밋 & 커밋 로그 작성 (Commit & Commit Log)**
+3. **변경 내역 점검 & 커밋 메시지 초안 작성 (`git commit` / `git push` 직접 실행 금지)**
    - `git status` 및 `git diff --stat`으로 의도하지 않은 변경이나 임시/스크래치 파일이 섞이지 않았는지 확인합니다.
-   - Conventional Commit 형식의 제목과 구조화된 본문(변경 내용, 아키텍처 영향, 정적 검증 및 플레이 테스트 결과)으로 **로컬 `git commit`**을 작성합니다.
-   - 사용자가 명시적으로 요청하지 않는 한 `git push`는 수행하지 않습니다.
+   - **에이전트는 절대 직접 `git commit`, `git push`를 실행하지 않습니다.** (커밋과 push는 사용자가 변경 내역을 확인한 뒤 직접 수행합니다.)
+   - 사용자가 그대로 복사해 커밋할 수 있도록 Conventional Commit 형식의 제목과 구조화된 본문(변경 내용, 아키텍처 영향, 정적 검증 및 플레이 테스트 결과)을 **커밋 메시지 코드 블록**으로 응답에 남깁니다.
 4. **마일스톤 브리핑 (Architecture & Review Briefing)**
-   - 클릭 가능한 파일 링크, 핵심 계약/불변식 요약, 정적 검증 및 플레이 테스트 결과, 생성된 커밋 해시와 커밋 로그 요약을 간결하게 보고합니다.
+   - 클릭 가능한 파일 링크, 핵심 계약/불변식 요약, 정적 검증 및 플레이 테스트 결과, 그리고 **제안 커밋 메시지 초안**을 간결하게 보고합니다.
 
 ---
 

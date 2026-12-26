@@ -13,7 +13,7 @@
   - 비공간 데이터·메타데이터(`game_data`, `.matinst`, `.bank`, `l10n`, 태그) → **스키마 텍스트(JSON/TOML, `data.blend` 폐지) + 웹 브라우저 `Data Atlas`**
   - UI → **`sim_kits::ui_core` 선언형 `SlotMap` 2-Pass + Python 프로시저럴 텍스처 스크립트**
 - **AI 주도 구현 + 마일스톤 브리핑 (`ADR-005`):** AI가 구현·검증을 주도하고 단계 완료 시 핵심 계약·검증 결과를 브리핑합니다.
-- **작업 완료 4단계 게이트:** 모든 작업 종료 전 [`AGENTS.md`](../AGENTS.md)의 4단계 게이트(① 의도 대조 & `fmt`/`clippy`/`test`, ② 실행/플레이 테스트, ③ 구조화된 로컬 `git commit`, ④ 마일스톤 브리핑)를 통과합니다.
+- **작업 완료 4단계 게이트:** 모든 작업 종료 전 [`AGENTS.md`](../AGENTS.md)의 4단계 게이트(① 의도 대조 & `fmt`/`clippy`/`test`, ② 실행/플레이 테스트, ③ 변경 내역 점검 및 커밋 메시지 초안 제시 — 에이전트 직접 `git commit`/`git push` 금지, ④ 마일스톤 브리핑)를 통과합니다.
 - **업스트림 재분석 우선 원칙 (Pre-Port Upstream Re-Audit):** `RustEngine3D` 및 `StoneAge`에서 기능/모듈을 옮겨올 때마다 최신 업스트림 커밋과 대상 파일을 읽기 전용으로 재분석하고 [`ARCHITECTURE.md`](ARCHITECTURE.md) 및 본 문서를 먼저 갱신합니다. (`2026-12-27` 기준선: `RustEngine3D @ aa6dab0`, `StoneAge @ 3b7015cf`)
 
 ### Core MVP 5대 축 (최소 실행 가능 엔진 기준)
