@@ -1,0 +1,20 @@
+[package]
+name = "engine_cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+core_ids.workspace = true
+core_math.workspace = true
+core_schema.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sim_world.workspace = true

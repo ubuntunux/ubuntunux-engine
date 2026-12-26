@@ -1,0 +1,297 @@
+mod fixtures;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use core_ids::AssetGuid;
+use core_math::{Aabb, Transform, Vec3};
+use core_schema::{EngineCommand, RenderFramePacket, dump_all_schemas};
+use serde::Serialize;
+use sim_world::{LinearVelocity, RenderMeshBinding, SimConfig, SimWorld};
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "engine_cli",
+    about = "ubuntunux-engine unified CLI for schema dumps, deterministic headless simulation, and fixture inspection"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Dump JSON Schemas derived from `core_schema` protocol types.
+    DumpSchemas {
+        /// Optional output directory; if omitted, prints full schema map JSON to stdout.
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// Pretty-print JSON output.
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        pretty: bool,
+    },
+    /// Run a deterministic headless simulation and emit telemetry JSON.
+    HeadlessSim {
+        #[arg(long, default_value_t = 20_261_227)]
+        seed: u64,
+        #[arg(long, default_value_t = 50)]
+        actors: usize,
+        #[arg(long, default_value_t = 10_000)]
+        ticks: u32,
+        /// Optional JSON file containing an array of `EngineCommand` items to apply before stepping.
+        #[arg(long)]
+        commands_file: Option<PathBuf>,
+        /// Verify twin-run determinism, snapshot/restore rollback, and dry-run isolation.
+        #[arg(long)]
+        verify_determinism: bool,
+        /// Include the final interpolated `RenderFramePacket` in stdout JSON.
+        #[arg(long)]
+        dump_frame_packet: bool,
+    },
+    /// Perform a strictly read-only scan over an asset resources directory.
+    InspectFixtures {
+        #[arg(long, default_value = "/mnt/Workspace/StoneAge/resources")]
+        resources_dir: PathBuf,
+    },
+}
+
+#[derive(Debug, Serialize)]
+struct DumpSchemasManifest {
+    out_dir: String,
+    written_files: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct HeadlessSimReport {
+    seed: u64,
+    actors: usize,
+    ticks: u32,
+    elapsed_ms: f64,
+    ticks_per_sec: f64,
+    state_hash_blake3: String,
+    determinism_verified: bool,
+    snapshot_restore_verified: bool,
+    dry_run_isolation_verified: bool,
+    opaque_draw_count: usize,
+    transparent_draw_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    frame_packet: Option<RenderFramePacket>,
+}
+
+#[allow(clippy::disallowed_methods)]
+fn monotonic_now() -> std::time::Instant {
+    std::time::Instant::now()
+}
+
+fn build_world(seed: u64, actors: usize, commands: &[EngineCommand]) -> Result<SimWorld> {
+    let mut world = SimWorld::new(SimConfig {
+        seed,
+        fixed_dt_sec: 1.0 / 60.0,
+    });
+    let mesh_guid = AssetGuid::from_logical_path("meshes/props/rock.gltf");
+    let mat_guid = AssetGuid::from_logical_path("materials/props/rock.matinst");
+
+    for i in 0..actors {
+        let pos = Vec3::new(
+            world.rng_mut().range_f32(-100.0, 100.0),
+            world.rng_mut().range_f32(0.0, 10.0),
+            world.rng_mut().range_f32(-100.0, 100.0),
+        );
+        let vel = Vec3::new(
+            world.rng_mut().range_f32(-3.0, 3.0),
+            0.0,
+            world.rng_mut().range_f32(-3.0, 3.0),
+        );
+        let yaw_rate = world.rng_mut().range_f32(-1.5, 1.5);
+        let entity = world.spawn_actor(
+            format!("actor_{i:04}"),
+            Some(mesh_guid),
+            Transform::from_position(pos),
+        );
+        world.insert_component(
+            entity,
+            LinearVelocity {
+                linear: vel,
+                yaw_rate_rad_per_sec: yaw_rate,
+            },
+        );
+        world.insert_component(
+            entity,
+            RenderMeshBinding {
+                mesh: mesh_guid,
+                material: mat_guid,
+                local_aabb: Aabb::UNIT,
+                transparent: i % 8 == 0,
+            },
+        );
+    }
+
+    if !commands.is_empty() {
+        let receipts = world.apply_commands(commands);
+        for receipt in receipts {
+            if !receipt.applied {
+                anyhow::bail!(
+                    "command {} failed: {:?}",
+                    receipt.command_index,
+                    receipt.diagnostics
+                );
+            }
+        }
+    }
+    Ok(world)
+}
+
+fn encode_json<T: Serialize>(value: &T, pretty: bool) -> Result<String> {
+    if pretty {
+        Ok(serde_json::to_string_pretty(value)?)
+    } else {
+        Ok(serde_json::to_string(value)?)
+    }
+}
+
+fn run_dump_schemas(out_dir: Option<PathBuf>, pretty: bool) -> Result<()> {
+    let schemas = dump_all_schemas();
+    if let Some(dir) = out_dir {
+        fs::create_dir_all(&dir)
+            .with_context(|| format!("failed to create output directory {}", dir.display()))?;
+        let mut written_files = Vec::with_capacity(schemas.len());
+        for (name, schema) in &schemas {
+            let file_path = dir.join(format!("{name}.schema.json"));
+            let json = encode_json(schema, pretty)?;
+            fs::write(&file_path, format!("{json}\n"))
+                .with_context(|| format!("failed to write {}", file_path.display()))?;
+            written_files.push(file_path.display().to_string());
+        }
+        let manifest = DumpSchemasManifest {
+            out_dir: dir.display().to_string(),
+            written_files,
+        };
+        println!("{}", encode_json(&manifest, true)?);
+    } else {
+        println!("{}", encode_json(&schemas, pretty)?);
+    }
+    Ok(())
+}
+
+fn run_headless_sim(
+    seed: u64,
+    actors: usize,
+    ticks: u32,
+    commands_file: Option<PathBuf>,
+    verify_determinism: bool,
+    dump_frame_packet: bool,
+) -> Result<()> {
+    let commands: Vec<EngineCommand> = if let Some(path) = commands_file {
+        let raw = fs::read_to_string(&path)
+            .with_context(|| format!("failed to read commands file {}", path.display()))?;
+        serde_json::from_str(&raw).with_context(|| {
+            format!(
+                "failed to parse EngineCommand array from {}",
+                path.display()
+            )
+        })?
+    } else {
+        Vec::new()
+    };
+
+    let mut world = build_world(seed, actors, &commands)?;
+    let start = monotonic_now();
+    world.step_n(ticks);
+    let elapsed_sec = start.elapsed().as_secs_f64();
+    let hash_a = world.state_hash();
+
+    let mut determinism_verified = false;
+    let mut snapshot_restore_verified = false;
+    let mut dry_run_isolation_verified = false;
+
+    if verify_determinism {
+        // 1. Twin run parity check.
+        let mut twin = build_world(seed, actors, &commands)?;
+        twin.step_n(ticks);
+        let hash_b = twin.state_hash();
+        if hash_a != hash_b {
+            anyhow::bail!("determinism mismatch: primary={hash_a} twin={hash_b}");
+        }
+        determinism_verified = true;
+
+        // 2. Snapshot + mutate + 1-click restore check.
+        let snap = twin.snapshot();
+        let probe_id = twin.spawn_actor("rollback_probe", None, Transform::IDENTITY);
+        let _ = twin.despawn(probe_id);
+        twin.step_n(60);
+        twin.restore(&snap);
+        if twin.state_hash() != hash_a {
+            anyhow::bail!(
+                "snapshot restore mismatch: expected={hash_a} restored={}",
+                twin.state_hash()
+            );
+        }
+        snapshot_restore_verified = true;
+
+        // 3. Dry-run isolation check.
+        let dry_cmds = vec![EngineCommand::SpawnActor {
+            name: "dry_run_actor".to_owned(),
+            archetype: None,
+            transform: Transform::IDENTITY,
+        }];
+        let report = twin.dry_run(&dry_cmds, 30);
+        if twin.state_hash() != hash_a || report.pre_hash != hash_a || report.post_hash == hash_a {
+            anyhow::bail!("dry-run isolation check failed");
+        }
+        dry_run_isolation_verified = true;
+    }
+
+    let packet = world.extract_render_packet(0.5);
+    let opaque_draw_count = packet.opaque_draws.len();
+    let transparent_draw_count = packet.transparent_draws.len();
+    let ticks_per_sec = if elapsed_sec > 0.0 {
+        (ticks as f64) / elapsed_sec
+    } else {
+        0.0
+    };
+
+    let report = HeadlessSimReport {
+        seed,
+        actors,
+        ticks,
+        elapsed_ms: elapsed_sec * 1000.0,
+        ticks_per_sec,
+        state_hash_blake3: hash_a,
+        determinism_verified,
+        snapshot_restore_verified,
+        dry_run_isolation_verified,
+        opaque_draw_count,
+        transparent_draw_count,
+        frame_packet: dump_frame_packet.then_some(packet),
+    };
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::DumpSchemas { out_dir, pretty } => run_dump_schemas(out_dir, pretty),
+        Command::HeadlessSim {
+            seed,
+            actors,
+            ticks,
+            commands_file,
+            verify_determinism,
+            dump_frame_packet,
+        } => run_headless_sim(
+            seed,
+            actors,
+            ticks,
+            commands_file,
+            verify_determinism,
+            dump_frame_packet,
+        ),
+        Command::InspectFixtures { resources_dir } => {
+            let report = fixtures::inspect_fixtures(&resources_dir)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+    }
+}

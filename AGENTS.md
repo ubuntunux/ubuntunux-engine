@@ -1,0 +1,55 @@
+# ubuntunux-engine 에이전트 작업 규칙 (`AGENTS.md`)
+
+이 저장소에서 수행하는 모든 작업은 아래 **작업 완료 4단계 게이트**와 **핵심 아키텍처 불변식**을 반드시 준수합니다.
+
+상세 설계 및 로드맵은 다음 문서를 기준으로 합니다.
+- 아키텍처 설계서: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (ADR-001 ~ ADR-005 포함)
+- 상세 구현 계획서: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
+
+---
+
+## 1. 작업 완료 4단계 게이트 (Mandatory Task Completion Gate)
+
+모든 구현/수정 작업은 사용자에게 완료 보고를 하기 전, 반드시 아래 4단계를 순서대로 통과해야 합니다.
+
+1. **의도 대조 & 정적 검증 (Intent & Static Verification)**
+   - 사용자의 모든 요청 사항과 아래 6대 불변식(`≤ 600 LOC`, `unsafe_code = "forbid"`, Layer 0/1 결정론 등)을 코드 변경과 대조합니다.
+   - 아래 명령을 모두 통과시킵니다 (경고 0건, 실패 0건):
+     ```bash
+     cargo fmt --all -- --check
+     cargo clippy --workspace --all-targets -- -D warnings
+     cargo test --workspace
+     ```
+2. **실행 / 플레이 테스트 (Phase-Appropriate Playtest)**
+   - 단위 테스트 통과만으로 끝내지 않고, 현재 Phase에 맞는 실제 실행/플레이 테스트를 수행하여 의도대로 동작하는지 결과물을 직접 확인합니다.
+   - **Phase 0-A (Headless Kernel / CLI):** `engine_cli` 종단 실행 (`dump-schemas --out-dir`, `headless-sim --commands-file ... --verify-determinism --dump-frame-packet`, `inspect-fixtures`)으로 스키마 파일, 보간 행렬/AABB, `BLAKE3` 해시 검증.
+   - **Phase 0-B ~ Phase 4 (Offscreen Renderer / MCP Resource Factory):** 실제 `StoneAge` 픽스처로 `engine_cli offscreen-shot` 또는 `mcp-asset`을 실행하고, 생성된 PNG를 시각적으로 확인하며 Vulkan Validation Layer 에러 0건 및 GPU/오디오/텍스처 JSON 텔레메트리를 확인.
+   - **Phase 5+ (Interactive Runtime):** 인터랙티브 실행(윈도우/입력/오디오/UI/라이브 `engine_bridge` 핫리로드) 또는 자동화 시나리오 플레이 테스트로 실사용 흐름을 검증.
+   - 임시 테스트 스크립트/출력 파일은 저장소 밖(`/tmp` 등)에 생성하고 검증 후 반드시 정리합니다.
+3. **Git 커밋 & 커밋 로그 작성 (Commit & Commit Log)**
+   - `git status` 및 `git diff --stat`으로 의도하지 않은 변경이나 임시/스크래치 파일이 섞이지 않았는지 확인합니다.
+   - Conventional Commit 형식의 제목과 구조화된 본문(변경 내용, 아키텍처 영향, 정적 검증 및 플레이 테스트 결과)으로 **로컬 `git commit`**을 작성합니다.
+   - 사용자가 명시적으로 요청하지 않는 한 `git push`는 수행하지 않습니다.
+4. **마일스톤 브리핑 (Architecture & Review Briefing)**
+   - 클릭 가능한 파일 링크, 핵심 계약/불변식 요약, 정적 검증 및 플레이 테스트 결과, 생성된 커밋 해시와 커밋 로그 요약을 간결하게 보고합니다.
+
+---
+
+## 2. 6대 핵심 아키텍처 불변식 (요약)
+
+1. **Zero Lifetime Infection & No Global Pointers:** `static mut` 전역 로케이터 및 `'a` 전염 금지. `Handle<T>`, `EntityId`, `WidgetId`, 128-bit BLAKE3 `AssetGuid` 사용. Layer 2 Vulkan/FFI 경계 외 `unsafe_code = "forbid"`.
+2. **World-as-Value & Strict Sim/IO Split:** Layer 0(`core_*`), Layer 1(`sim_world`, `kit_*`)는 GPU/윈도우/오디오/파일시스템/OS 시계 의존성 0%. `clippy.toml`의 금지 메서드(`Instant::now`, `SystemTime::now`) 준수.
+3. **CPU-First Spatial Authority:** GPU `CaptureHeightMap` 의존 없이 오프라인 `.hfield` + `CollisionBVH` 사이드카로 헤드리스 공간 질의 보장.
+4. **Unified Command/Query Bus & Code-First Schema:** `core_schema`의 `EngineCommand`/`EngineQuery`/`Diagnostic`/`RenderFramePacket`을 단일 진실 원천으로 유지 (`schemars::JsonSchema`).
+5. **Declarative RenderGraph & Slang-First Shaders:** Vulkan 1.3(`DynamicRendering`, `Synchronization2`, Bindless) + `slangc` → SPIR-V + `spirq` 리플렉션(`push_constant ≤ 128B`, `mat3` 16B 정렬 검증).
+6. **Small-File (`≤ 600 LOC`) & 4-Layer DAG:** 단일 `.rs` 파일 600줄 이하 유지, `Layer 0 → Layer 1 → Layer 2 → Layer 3` 단방향 의존성만 허용.
+
+---
+
+## 3. 확정 ADR 포인터
+
+- **ADR-001:** 독립 저장소 + `/mnt/Workspace/StoneAge/resources` **읽기 전용** 픽스처 마운트 (절대 `StoneAge`에 쓰기 금지)
+- **ADR-002:** Slang-first 셰이더 파이프라인 (`*.slang` → `slangc` → SPIR-V + `spirq`)
+- **ADR-003:** 순수 Rust 오디오 스택 (`kira`/`cpal` 3D 믹서, `SDL2_mixer` 미사용)
+- **ADR-004:** `hecs` + `slotmap` + `BTreeMap` `ComponentRegistry` 결정론적 `SimWorld`
+- **ADR-005:** AI 주도 구현·검증 + 마일스톤 아키텍처 브리핑 & 리뷰
