@@ -14,13 +14,15 @@
   - **선언형 UI:** 검증된 `SlotMap` 2-Pass 코드/데이터 레이아웃 + Python 프로시저럴 텍스처 스크립트 유지
 - **Dual Closed-Loop & 조기 핫리로드:** `engine_pipeline` + 파일 감시 자동 증분 쿠킹(`0.1~0.3s`) + `engine_runtime::bridge` 라이브 핫리로드 및 `sim-balance` 밸런스 리포트로 빠른 이터레이션을 보장합니다.
 - **Zero Lifetime Infection & `#![forbid(unsafe_code)]`:** 모든 참조는 강타입 Generational Handle(`Handle<T>`, `EntityId`, `WidgetId`)과 128-bit BLAKE3 `AssetGuid`로 통일합니다.
-- **World-as-Value (`hecs` + `slotmap`):** `SimWorld`는 복제·스냅샷·드라이런·원클릭 롤백·`BLAKE3` 상태 해시를 기본 지원하며, Layer 0/1 크레이트(`core_*`, `sim_world`, `sim_kits`)는 GPU/윈도우/오디오/IO 의존성 0%를 유지합니다.
+- **Hybrid SimWorld & 결정론 멀티스레딩 (`ADR-004`, `ADR-008`):** `hecs` + `Typed World Resources` + `SlotMap` + `Sim/Cosmetic` 분리 구조와 `Sim ↔ RenderFramePacket ↔ Render` 2-Frame Ring 및 `rayon` Read-Only Gather-Apply 패턴으로 결정론(`BLAKE3`)과 병렬 성능을 동시 확보합니다.
+- **Native-First 보안 스트리밍 & 멀티플레이 경계 (`ADR-007`):** Vulkan 1.3(`ash`) 기반 `VirtualAssetIo`(`rustls` TLS 1.3 + `ed25519` 서명 + `BLAKE3` 검증 + Data-Only 디코더)로 런타임 다운로드·스트리밍·업로드를 안전하게 지원하며, `(Tick, PlayerId, InputFrame)` 경계로 `quinn`/`renet`/`ggrs` 멀티플레이를 수용합니다.
+- **현대적 `Clustered Forward+` & 다장르 대응 (`ADR-008`):** `Hi-Z Thin Prepass + GPU-Driven Clustered Forward+`, Froxel Volumetrics, `Camera-Relative Rendering`, 6-DoF 쿼터니언 회전, 2D `SpriteBatch`/`TileChunk`로 `RPG/FPS/RTS/2D/Flight` 장르를 모두 수용합니다.
 - **Universal SPIR-V Pipeline (`ADR-002`):** 신규 셰이더는 **Slang(`slangc`)**, 기존 검증된 `StoneAge` `.glsl` 셰이더(150개)는 **`glslangValidator`**로 병행 컴파일해 동일한 `spirq` 리플렉션 검증을 통과시킵니다.
 - **Pure-Rust Hybrid Audio (`ADR-003`):** `kira`/`cpal` 3D 믹서 + 실음원 Foley 레이어 & SuperCollider `.scd` NRT 합성 레이어.
 
 ## 문서
 
-- [아키텍처 설계서 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 이중 닫힌 루프, 6대 핵심 불변식, ADR-001~006, 9-크레이트 토폴로지, 리소스 제작 3원화 & 웹 `Data Atlas`, 이식 매핑, 핵심 데이터 경계 규격
+- [아키텍처 설계서 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 이중 닫힌 루프, 6대 핵심 불변식, **ADR-001~008**, 9-크레이트 토폴로지, 리소스 제작 3원화 & 웹 `Data Atlas`, 멀티스레딩/보안 스트리밍/차세대 렌더/다장르 규약
 - [상세 구현 계획서 (`docs/IMPLEMENTATION_PLAN.md`)](docs/IMPLEMENTATION_PLAN.md) — Core MVP 5대 축, Phase 0-A ~ Phase 6 작업 항목(조기 Auto-Cook 핫리로드 & `Data Atlas` 반영), 자동화 완료 검증 게이트
 
 ## 현재 워크스페이스 구조 (Phase 0-A)

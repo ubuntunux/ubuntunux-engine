@@ -1,6 +1,6 @@
-# ubuntunux-engine 상세 구현 계획서 (v2)
+# ubuntunux-engine 상세 구현 계획서 (v2.1)
 
-본 문서는 [ARCHITECTURE.md](ARCHITECTURE.md)의 **9-크레이트 토폴로지 · 리소스 제작 3원화 · 웹 브라우저 `Data Atlas` · Zero-Step 자동 핫리로드** 구조를 **Tracer Bullet + Always-Green** 전략으로 구현하기 위한 단계별 실행 계획과 자동화 완료 검증 게이트(Exit Gate)를 정의합니다.
+본 문서는 [ARCHITECTURE.md](ARCHITECTURE.md)의 **9-크레이트 토폴로지 · 리소스 제작 3원화 · 웹 `Data Atlas` · 네이티브 보안 스트리밍(`VirtualAssetIo`) · `Hybrid SimWorld` · `Clustered Forward+` · 다장르 규약**을 **Tracer Bullet + Always-Green** 전략으로 구현하기 위한 단계별 실행 계획과 자동화 완료 검증 게이트(Exit Gate)를 정의합니다.
 
 ---
 
@@ -56,8 +56,8 @@ flowchart LR
 - **작업 목록:**
   1. **Slang 툴체인 세팅 (`ADR-002`):** 공식 `slangc` 릴리스 바이너리 고정 설치 및 `SLANGC` / `glslangValidator` 버전 체크.
   2. **`crates/engine_pipeline` (최소 `cook_shd`):** `*.slang`(`slangc`)과 기존 `*.glsl`(`glslangValidator`) **양쪽 모두** SPIR-V로 컴파일하고 `spirq` 리플렉션으로 PushConstant(`≤ 128B`), `mat3` 16B 정렬, 디스크립터 바인딩 테이블을 자동 검증.
-  3. **`shaders/` (초기):** `slang/common/camera.slang`, `slang/passes/static_pbr.slang` (+ 기존 GLSL 호환 샘플 1종 검증).
-  4. **`crates/engine_render` (최소 `rhi`, `rhi_vk`):** Swapchain 없는 헤드리스 Vulkan 1.3 인스턴스/디바이스(RTX 4080 SUPER 등 Discrete GPU 우선 + VVL 활성), `DynamicRendering` + `Synchronization2` 단일 컬러/뎁스 오프스크린 타겟, `GpuProfiler` 타임스탬프, PNG readback.
+  3. **`shaders/` (초기):** `slang/common/camera.slang`, `slang/passes/static_pbr.slang` (+ 기존 GLSL 호환 샘플 1종 검증) — **첫 셰이더부터 `Camera-Relative Rendering`(`world_pos - camera_pos`) 적용**.
+  4. **`crates/engine_render` (최소 `rhi`, `rhi_vk`):** Swapchain 없는 헤드리스 Vulkan 1.3 인스턴스/디바이스(RTX 4080 SUPER 등 Discrete GPU 우선 + VVL 활성), `DynamicRendering` + `Synchronization2` 단일 컬러/뎁스 오프스크린 타겟, `GpuProfiler` 타임스탬프, PNG readback. **직접 `std::fs` 호출 대신 `VirtualAssetIo`(`LocalFs` 초기 구현) 경유.**
   5. **`engine_cli offscreen-shot`:** `SimWorld` → `RenderFramePacket` → `engine_render` 연결 및 PNG + `telemetry.json` 출력.
 - **완료 검증 게이트 (Exit Gate):**
   - `engine_cli offscreen-shot`이 `StoneAge` 실제 `.gltf` + `.dds` 1종을 1초 이내 정상 PNG + `gpu_ms` `telemetry.json`으로 출력 (PNG 시각 확인 포함)
@@ -69,7 +69,8 @@ flowchart LR
 
 - **목표:** 대량 이식 전에 에셋 DB/쿠커/MCP 서버, **사람이 브라우저로 확인하는 `Data Atlas`**, 그리고 **파일 저장 즉시 반영되는 Auto-Cook Watcher + 최소 `winit` 프리뷰 핫리로드**를 먼저 개통합니다.
 - **작업 목록:**
-  1. **`engine_pipeline::asset_db`:** `BLAKE3` 기반 `asset_manifest.json`, 태그 카탈로그(실측 치수·삼각형·본·콜리전·VRAM 자동 기록), 다단계 역참조 DAG, `--impact` 드라이런 및 롤백.
+  1. **`engine_pipeline::asset_db`:** `BLAKE3` 기반 `asset_manifest.json`(+ **`ed25519` 서명 포맷 및 Content-Addressed 캐시 규격**), 태그 카탈로그(실측 치수·삼각형·본·콜리전·VRAM 자동 기록), 다단계 역참조 DAG, `--impact` 드라이런 및 롤백.
+  2. **`engine_runtime::vfs` (`VirtualAssetIo`):** `LocalFs` / `PakChunk` / **`HttpCdnStreamCache`(`rustls` TLS 1.3 + `ed25519` + `BLAKE3` 검증 + Data-Only 크기 한도 + LRU)** 추상화 및 내장 Placeholder(1×1 색상·바운딩 프록시·무음) 스왑.
   2. **`engine_pipeline::cook_tex`:** PBR 알베도/노멀 물리 범위 감사기 + `ORM` 채널 패커(`*.pack.json`) + `BC7`/`BC5`/`BC4`/`RGBA8` DDS 쿠킹 + VRAM 전/후 리포트.
   3. **`engine_pipeline::cook_audio`:** WAV/OGG 디코더 + **하이브리드 레이어 `.bank` 스키마(`Transient Foley` + `SuperCollider .scd` NRT `sclang` 합성 레이어)** + 음향 텔레메트리(`integrated_lufs`, `true_peak_dbtp`, `crest_factor_db`, `dc_offset`, 3대역 에너지 비율, 루프 Zero-Crossing 클릭 오차) + 목표 라우드니스/스펙트럼 정규화 & Ogg/Opus 쿠킹.
   4. **`engine_cli mcp-asset`:** stdio MCP 프로토콜로 `asset.search`, `asset.impact_dry_run`, `asset.rollback`, `texture.inspect_and_cook`, `audio.analyze_and_cook`, `shader.verify` 노출.
@@ -86,11 +87,12 @@ flowchart LR
 ### Phase 2: 순수 CPU `sim_kits` & 몬테카를로 `sim-balance` (GPU 0% 트랙)
 
 - **목표:** GPU 없이 지형·물리·길찾기·이동·자율 AI·시나리오·밸런스 시뮬레이션이 초당 수만 틱으로 돌아가게 합니다.
-- **작업 목록 (`crates/sim_kits` 내부 모듈 + `engine_pipeline::cook_3d` 지형 사이드카):**
-  1. `spatial`: `.gltf` 지형 → CPU 이중선형 LOD0 `.hfield`, `CollisionBVH`, `_camera_collision` 레이어, AABB/OBB/Raycast.
-  2. `physics` (`rapier3d`): 회전 복합 콜리전, 레이어 마스크, 본-캡슐 히트박스, 속도 게이트 CCD/구름 저항, 제로-할당 더블버퍼 래그돌 솔버(적응형 이터레이션, CoM 토크/채찍질/바운스, 동결 재동기화 스킵, 분리된 IK 팔로워 잠금).
-  3. `navigation`: `NavGrid`, dirty-rect `NavBaker`, A* + LOS, `NavAgent`, 고립 구역(`NAV_ISLAND_DETECTED`) 진단기.
-  4. `motor`: 지상·경사·점프·수영 이동 물리 및 스프링 암 카메라 충돌(`_camera_collision` + 동굴 천장 클램프).
+- **작업 목록 (`sim_world` 확장 + `crates/sim_kits` 내부 모듈 + `engine_pipeline::cook_3d` 지형 사이드카):**
+  0. **`Hybrid SimWorld` 업그레이드 (`ADR-008`):** `Typed World Resources`, 명시적 `RelationTable`, **`(Tick, PlayerId, InputFrame)` 멀티플레이/리플레이 입력 버퍼**, **`Sim` vs `Cosmetic` 월드 분리**, **`rayon` Read-Only 병렬 Gather → ID 정렬 → 순차 Apply 헬퍼**, **Smart Object Affordance 태그**.
+  1. `spatial`: `.gltf` 지형 → CPU 이중선형 LOD0 `.hfield`(**`Hole Mask` 동굴 구멍 지원**), `CollisionBVH`, `_camera_collision` 레이어, 대규모/비행 월드용 `ChunkCoord(i32×3) + LocalOffset(f32×3)`.
+  2. `physics` (`rapier3d`): 회전 복합 콜리전, 레이어 마스크, 본-캡슐 히트박스(+FPS 리와인드 스냅샷 슬롯), 속도 게이트 CCD/구름 저항, 제로-할당 더블버퍼 래그돌 솔버(적응형 이터레이션, CoM 토크/채찍질/바운스, 동결 재동기화 스킵, 분리된 IK 팔로워 잠금).
+  3. `navigation`: `NavGrid`, dirty-rect `NavBaker`, A* + LOS, `NavAgent`, 고립 구역(`NAV_ISLAND_DETECTED`) 진단기 + **RTS용 `FlowField`/Boids 군집 모듈 슬롯**.
+  4. `motor`: **6-DoF 쿼터니언 회전 적분**, 지상·경사·점프·수영·비행(Aerodynamics 슬롯) 이동 물리, `Controller(PlayerId) ↔ Pawn` 분리 및 스프링 암 카메라 충돌(`_camera_collision` + 동굴 천장 클램프).
   5. `agent_ai`: `UtilityBrain`(스코어러·퍼셉션·시선·자기관찰 피드백·자발적 거절), `NpcMind`, `Neural`, `StoryletDirector` 안무 조율.
   6. `scenario` & `coop`: 타임라인·트랙·`ControlMode` 격리 및 다자간 동기화 액션 상태 머신.
   7. **`engine_cli sim-balance`:** 아키타입 상속 순수 텍스트 `game_data`를 읽어 1,000회 병렬 전투/생존/경제 시뮬레이션(TTK, 승률, 자원 고갈 시점)을 0.1~1초 내 JSON 리포트로 출력하고 `Data Atlas` 차트와 연동.
@@ -104,11 +106,11 @@ flowchart LR
 
 - **목표:** AI/외부 에셋을 최종 아트 디렉션 셰이딩 아래서 조기에 검수할 수 있도록 **통일 룩뎁/포스트프로세스를 앞당겨** 올리고, 나머지 검증된 렌더링 피처를 `engine_render` 위로 승격합니다.
 - **작업 목록 (`crates/engine_render`):**
-  1. `render_graph` 코어: 패스 Read/Write 선언 → 자동 `Synchronization2` 배리어, Transient RT 풀, 리플렉션 파이프라인 캐시, Bindless 텍스처 테이블.
-  2. 피처 1 — PBR Static, 65-bone Skinned Animation & Master-Pose (`gltf` 로더, 상/하체 블렌딩, rest-delta 리타게팅, **마스터 포즈 동기화/동적 본 소켓**, 후방 반구 에임 감쇠, 분리형 얼굴 아틀라스).
-  3. 피처 2 — **조기 통일 룩뎁 / 포스트프로세스 & 자연 지형:** 톤매핑, 자동 노출(황혼/야간 밸런스), **16-bit 픽셀아트 후처리 옵션(폴리지 외곽선·디더링)**, `Landscape`, `Grass`, `Triplanar` (기존 검증 GLSL → SPIR-V 즉시 흡수 후 필요 시 점진 Slang화).
-  4. 피처 3 — 그림자 & 대기 (CSM/DPSM 그림자, `Precomputed Atmosphere`, 구름, 하프해상도 리졸브).
-  5. 피처 4 — 바다 & 캐릭터/VFX/온디맨드 RT (`FFT Ocean` + 빗방울 파문, `Character Face`, `Stylized FX`, Unlit Emissive `_emissive_*`, **온디맨드 오프스크린 타겟 `DynamicSurfacePass` / `CaveMural` 1-패스 스탬프**, Reverse-Z DoF/God-rays).
+  1. `render_graph` 코어: **`Depth/Thin Prepass(Hi-Z) + GPU-Driven Indirect Culling + Clustered Forward+`** 메인 축, 자동 `Synchronization2` 배리어, Transient RT 풀, Bindless 텍스처 테이블, **`Camera-Relative Rendering`**, **Motion Vector(`prev_world_matrix`) + Reversed-Z Depth + Halton Jitter** 표준 출력(DLSS/FSR/XeSS 대응).
+  2. 피처 1 — PBR Static, 65-bone Skinned Animation, Master-Pose & **2D `SpriteBatch`/`TileChunk`** (`gltf` 로더, 상/하체 블렌딩, rest-delta 리타게팅, 마스터 포즈 동기화/동적 본 소켓, 후방 반구 에임 감쇠, 분리형 얼굴 아틀라스, 2D/HD-2D 직교 드로우 경로).
+  3. 피처 2 — **조기 통일 룩뎁 / 포스트프로세스 & 자연 지형:** 톤매핑, 자동 노출(황혼/야간 밸런스), **16-bit 픽셀아트 후처리 옵션(폴리지 외곽선·디더링)**, `Landscape`(`Hole Mask`), `Grass`, `Triplanar`.
+  4. 피처 3 — 그림자 · 대기 · 동적 라이팅 · 볼류메트릭 (CSM/DPSM 그림자, `Precomputed Atmosphere` 스카이 프로브, **경량 DDGI-lite Irradiance Probe Grid / GTAO Bent Normal**, **3D Froxel Volumetric Fog/Clouds/God-Rays**, 선택형 `VK_KHR_ray_query`).
+  5. 피처 4 — 바다 & 캐릭터/VFX/온디맨드 RT/선택형 3DGS (`FFT Ocean` + 빗방울 파문, `Character Face`, `Stylized FX`, Unlit Emissive `_emissive_*`, **온디맨드 오프스크린 타겟 `DynamicSurfacePass` / `CaveMural`**, **선택형 `GaussianSplatPass` 깊이 공유 노드**, Reverse-Z DoF).
 - **완료 검증 게이트 (Exit Gate):**
   - `StoneAge` 대표 씬(숲/해변/캐릭터) `offscreen-shot` 시 전 패스 GPU 타이밍 JSON 자동 수집, 골든 PNG SSIM 회귀 통과, VVL 에러 0건
 
@@ -133,9 +135,9 @@ flowchart LR
 - **목표:** 검증된 선언형 UI 방식을 계승하면서 순수 Rust 3D 오디오와 자동화 QA 워치독을 완성합니다.
 - **작업 목록:**
   1. `sim_kits::ui_core` + `engine_render::font`: `SlotMap` 2-Pass 레이아웃, **둥근 부모 렌더 영역 마스크 보존**, 3/9-Slice, 게임패드/마우스 포커스, `query.ui_tree` JSON 덤프, **`swash` 기반 한글 TTF 자동 감지 + 4× 슈퍼샘플 팽창/S-커브 LUT**, Python 프로시저럴 텍스처 스크립트 연동 유지.
-  2. `engine_runtime::platform`: `winit` Swapchain 리사이즈/최소화 안전 복구, 커서 그랩 해제 훅, 멀티 게임패드 리바인딩, Anti-Popin 비동기 스트리머.
+  2. `engine_runtime::platform`: `winit` Swapchain 리사이즈/최소화 안전 복구, 커서 그랩 해제 훅, 멀티 게임패드 리바인딩, **`Sim ↔ Render` 2-Frame Ring 멀티스레딩 파이프라이닝 & Vulkan Dedicated Transfer Queue 무중단 스트리밍 스왑**.
   3. `engine_runtime::audio`: `kira`/`cpal` 3D 공간 오디오 런타임, 공간 인스턴스 업데이터, 버스 라우팅, 하이브리드 `.bank` 로더(`ADR-003`).
-  4. `engine_runtime::bridge` & `engine_cli`: **실입력 플레이테스트 자동화, 폴리싱 워치독, 스왑체인 PNG 캡처, 노-치트 시나리오 러너** 정식 통합.
+  4. `engine_runtime::bridge`, `net` & `engine_cli`: **실입력 플레이테스트 자동화, 폴리싱 워치독, 스왑체인 PNG 캡처, 노-치트 시나리오 러너**, 및 선택형 **3rd-Party `quinn` QUIC / `renet` / `ggrs` 멀티플레이 & 보안 업로드 검증**.
 - **완료 검증 게이트 (Exit Gate):**
   - 실입력 시나리오 러너 + 워치독이 실행 중인 게임에서 이동/상호작용/UI/핫리로드/스왑체인 캡처를 크래시·VVL 경고 없이 통과
 

@@ -3,7 +3,7 @@
 이 저장소에서 수행하는 모든 작업은 아래 **작업 완료 4단계 게이트**와 **핵심 아키텍처 불변식**을 반드시 준수합니다.
 
 상세 설계 및 로드맵은 다음 문서를 기준으로 합니다.
-- 아키텍처 설계서: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (ADR-001 ~ ADR-005 포함)
+- 아키텍처 설계서: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (ADR-001 ~ ADR-008 포함)
 - 상세 구현 계획서: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 
 ---
@@ -70,3 +70,5 @@
 - **ADR-004:** `hecs` + `slotmap` + `BTreeMap` `ComponentRegistry` 결정론적 `SimWorld`
 - **ADR-005:** AI 주도 구현·검증 + 마일스톤 아키텍처 브리핑 & 리뷰
 - **ADR-006:** 리소스 제작 3원화(Blender: `mesh`/`model`/`effect(fx)`/`game_scene`/`scenario`, 스키마 텍스트 + 웹 브라우저 `Data Atlas`: 비공간 `game_data`/메타데이터, 선언형 `SlotMap` + Python 스크립트: UI) 및 9-크레이트 통합 토폴로지
+- **ADR-007:** 네이티브 Vulkan 1.3 우선 + 보안 스트리밍(`VirtualAssetIo`: `rustls` TLS 1.3 + `ed25519` 서명 매니페스트 + `BLAKE3` 청크 + Data-Only, 직접 `std::fs` 금지) + `quinn`/`renet`/`ggrs` 멀티플레이 경계(`(Tick, PlayerId, InputFrame)`)
+- **ADR-008:** `Hybrid SimWorld`(`hecs` + `Typed Resources` + `SlotMap` + Sim/Cosmetic 분리), 3단 결정론 멀티스레딩(2-Frame Ring + `rayon` Read-Only Gather→정렬→순차 Apply + Async Transfer), `Hi-Z Prepass + GPU-Driven Clustered Forward+` + Froxel Volumetrics + **`Camera-Relative Rendering`**, 3계층 NPC AI, 5장르(`RPG/FPS/RTS/2D/Flight`) 공통 규약

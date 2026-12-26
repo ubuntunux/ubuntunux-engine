@@ -1,6 +1,6 @@
-# ubuntunux-engine 아키텍처 설계서 (v2)
+# ubuntunux-engine 아키텍처 설계서 (v2.1)
 
-본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(ADR), **9-크레이트 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, 기존 자산(`RustEngine3D` ~6.7만 줄 + `StoneAge` ~17.5만 줄) 이식 매핑, 그리고 핵심 데이터 경계 규격을 정의합니다.
+본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(**ADR-001 ~ ADR-008**), **9-크레이트 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, **네이티브 보안 스트리밍/업로드·멀티플레이·결정론 멀티스레딩·현대적 `Clustered Forward+`·다장르 규약**, 기존 자산(`RustEngine3D` ~6.7만 줄 + `StoneAge` ~17.5만 줄) 이식 매핑을 정의합니다.
 
 > **핵심 설계 대원칙: 이중 닫힌 루프 (Dual Closed-Loop)**
 > AI 에이전트가 코드와 에셋을 감으로 통째로 생성하지 않고, **① 리소스 제작·쿠킹·시각화 루프(`engine_cli mcp-asset` + `Data Atlas`)**와 **② 결정론적 시뮬레이션·렌더링 실행 루프(`engine_runtime::bridge` + Zero-Step Auto-Cook Watcher)** 양쪽 모두에서 **정량 검증 수치(JSON) + 시각/청각 지표 + Dry-run/롤백 안전장치**를 즉시 돌려받도록 설계합니다.
@@ -47,11 +47,11 @@ flowchart TD
         ATLAS["Data Atlas (tools/visualize_data.py / engine_cli atlas)\nStatic HTML or Local Web Browser Viewer"]
     end
 
-    subgraph Runtime["9-Crate Rust Engine Workspace"]
-        SIM["Layer 1: sim_world & sim_kits\n(spatial, physics, nav, motor, ai, scenario, coop, ui_core)"]
-        PKT["RenderFramePacket (core_schema)"]
-        REND["Layer 2: engine_render\n(Vulkan 1.3 RHI, RenderGraph, SPIR-V, Font, Passes)"]
-        RT["Layer 2: engine_runtime\n(winit Platform, kira/cpal 3D Audio, Bridge, Live-Link)"]
+    subgraph Runtime["9-Crate Rust Engine Workspace (Native-First)"]
+        SIM["Layer 1: Hybrid SimWorld & sim_kits\n(ECS + Typed Resources + SlotMap + Sim/Cosmetic Split)"]
+        PKT["RenderFramePacket (2-Frame Ring, Camera-Relative)"]
+        REND["Layer 2: engine_render\n(Vulkan 1.3, Hi-Z + Clustered Forward+, Volumetrics, 2D/3DGS)"]
+        RT["Layer 2: engine_runtime\n(winit, Async VFS/rustls, kira/cpal, QUIC Net Adapter, Bridge)"]
         STUDIO["studio_web (Phase 6: Live WebSocket Sliders & A/B Evals)"]
     end
 
@@ -128,6 +128,8 @@ flowchart TD
 | **ADR-004** | `SimWorld` 스토리지 기반 | **`hecs` (`0.11`) + `slotmap` (`1.1`) + `ComponentRegistry`** 래핑 구조 | `EntityTable`(정규화된 오름차순 슬롯 순회)과 `BTreeMap` 기반 `ComponentRegistry`로 `Clone`, `dry_run`, 원클릭 롤백, 바이트 단위 동일 `BLAKE3` 상태 해시 보장 |
 | **ADR-005** | 구현 및 협업 프로세스 | **AI 주도 구현·자동 검증 + 마일스톤 아키텍처 브리핑 & 리뷰** | 보일러플레이트/배관/테스트 작성 속도를 극대화하되, 매 단계 완료 시 핵심 계약·불변식·검증 결과를 브리핑하여 사용자의 아키텍처 장악력 유지 |
 | **ADR-006** | 리소스 제작 3원화 & 9-크레이트 통합 | **① Blender(`mesh`/`model`/`effect(fx)`/`game_scene`/`scenario`) · ② 스키마 텍스트 + 웹 브라우저 데이터 시각화(`Data Atlas`) · ③ 선언형 UI(`SlotMap` + Python 텍스처 스크립트)** 및 **9-크레이트 도메인 통합** | 3D·공간·타임라인은 Blender 시각 뷰포트에서 작업하고, 비공간 `game_data`/메타데이터는 Blender 없이 초고속 텍스트 편집 + 웹 시각화(`Data Atlas`)로 처리하여 개인 개발 이터레이션·퀄리티·AI 효율 극대화 |
+| **ADR-007** | 네이티브 우선 & 보안 스트리밍/업로드/멀티플레이 | **네이티브 Vulkan 1.3 (`ash`) 유지** + **`VirtualAssetIo`(`rustls` TLS 1.3 + `ed25519` 서명 매니페스트 + `BLAKE3` 청크 검증 + Data-Only 안전 디코더)** + **3rd-Party `quinn` QUIC/멀티플레이 경계(`(Tick, PlayerId, InputFrame)`)** | 브라우저(`WebGPU`/`wasm32`) 제약(캐시 용량·Bindless/RayQuery 손실·CORS/WebRTC TURN) 없이 더 강력한 보안과 런타임 다운로드·업로드·스트리밍 즉시 플레이·소규모 멀티플레이 달성 |
+| **ADR-008** | `Hybrid SimWorld` · 멀티스레딩 · 차세대 렌더 · 다장르 | **Hybrid SimWorld(`hecs` + `Typed Resources` + `SlotMap`)**, **3단 결정론 멀티스레딩(2-Frame Ring + `rayon` Gather-Apply + Async Transfer)**, **`Hi-Z Prepass + GPU-Driven Clustered Forward+` + Froxel Volumetrics**(+선택형 `3DGS`/`RayQuery`), **3계층 NPC AI**, **5장르(`RPG/FPS/RTS/2D/Flight`) 공통 규약** | 순수 ECS 과설계와 전통 G-Buffer 제약을 피하고, 대규모/비행 좌표 정밀도(`Camera-Relative`), 2D/반투명/스타일라이즈드 혼합, AI 업스케일러(Motion Vector/Jitter), 결정론 병렬성을 첫 셰이더/커널부터 보장 |
 
 ---
 
@@ -151,22 +153,26 @@ ubuntunux-engine/
 │   │   └── core_schema         # [구현 완료] EngineCommand, EngineQuery, Diagnostic, Tuning, RenderFramePacket
 │   │
 │   ├── [Layer 1: Pure Sim & Gameplay Kits — GPU/Window/Audio/IO 의존성 0%]
-│   │   ├── sim_world           # [구현 완료] hecs + slotmap + ComponentRegistry, Snapshot/DryRun/BLAKE3 Hash
+│   │   ├── sim_world           # [구현 완료] Hybrid SimWorld 기반(향후 Typed Resources, RelationTable, InputFrame, Sim/Cosmetic 분리 확장)
 │   │   └── sim_kits            # [예정] 내부 모듈로 응집:
-│   │       ├── spatial         #   CPU HeightField(LOD0 bilinear), Static/Dynamic BVH, Collision, Raycast
+│   │       ├── spatial         #   CPU HeightField(Hole Mask + LOD0 bilinear), Static/Dynamic BVH, ChunkCoord
 │   │       ├── physics         #   rapier3d 브릿지: 복합 회전 콜리전, 본-캡슐 히트박스, 더블버퍼 래그돌, 아이템 CCD
-│   │       ├── navigation      #   NavGrid, dirty-rect NavBaker, A* + LOS, NavAgent, 고립 구역 진단
-│   │       ├── motor           #   3D 지상/경사/점프/수영 모터 & 스프링 암 카메라(_camera_collision/천장)
-│   │       ├── agent_ai        #   UtilityBrain, 자기관찰 피드백, 자발적 거절, NpcMind, Neural, Storylet 조율
+│   │       ├── navigation      #   NavGrid, dirty-rect NavBaker, A* + LOS, NavAgent, RTS FlowField/Boids 슬롯
+│   │       ├── motor           #   6-DoF 쿼터니언 회전, 지상/경사/점프/수영/비행 모터 & 스프링 암 카메라
+│   │       ├── agent_ai        #   3계층 AI: UtilityBrain+Micro-Neural, NpcMind, Storylet/GOAP, Smart Affordance
 │   │       ├── scenario        #   Timeline, Track, 컷신/액터 ControlMode 격리
 │   │       ├── coop            #   다자간 동기화 액션 슬롯 & 포즈 핸드오버 상태 머신
 │   │       └── ui_core         #   SlotMap 2-Pass 위젯 트리, 둥근 부모 영역 마스크 보존, 포커스, 로컬라이제이션
 │   │
-│   ├── [Layer 2: Engine Render & Runtime Shell]
-│   │   ├── engine_render       # [예정] rhi / rhi_vk(DynamicRendering, Sync2, Bindless, Offscreen/Swapchain 캡처, GpuProfiler)
-│   │   │                       #        render_graph, passes/*(Master-Pose/소켓, 온디맨드 RT/Mural, Emissive, PixelArt, Ocean, Atmosphere, Landscape, Grass, FX), font(한글 자동감지·4x dilation)
-│   │   └── engine_runtime      # [예정] platform(winit, 커서 그랩 해제, 멀티 게임패드, 스트리머), audio(kira/cpal 3D + 공간 인스턴스),
-│   │                           #        watcher(Zero-Step 자동 증분 쿠킹 감시자), bridge(MCP/JSON-RPC/WebSocket, Blender Live-Link, 실입력 자동화/워치독, 핫리로드)
+│   ├── [Layer 2: Engine Render & Runtime Shell (Native-First)]
+│   │   ├── engine_render       # [예정] rhi / rhi_vk(Vulkan 1.3 DynamicRendering, Sync2, Bindless, Async Transfer Queue, GpuProfiler)
+│   │   │                       #        render_graph(Camera-Relative, Depth/Thin Prepass Hi-Z, GPU-Driven Clustered Forward+, Motion Vector/Jitter),
+│   │   │                       #        passes/*(Froxel Volumetrics, DDGI-lite/GTAO, Master-Pose/소켓, SpriteBatch/TileChunk, 선택형 3DGS/RayQuery,
+│   │   │                       #                 온디맨드 RT/Mural, Emissive, PixelArt, Ocean, Atmosphere, Landscape, Grass, FX), font(한글 자동감지·4x dilation)
+│   │   └── engine_runtime      # [예정] vfs(VirtualAssetIo: LocalFs/PakChunk/HTTP rustls+ed25519+BLAKE3 스트리밍 & 보안 업로드, Placeholder 스왑),
+│   │                           #        platform(winit, 커서 그랩 해제, 멀티 게임패드), audio(kira/cpal 3D + 공간 인스턴스),
+│   │                           #        net(선택형 quinn QUIC / renet / ggrs 어댑터 슬롯), watcher(Zero-Step 자동 증분 쿠킹),
+│   │                           #        bridge(MCP/JSON-RPC/WebSocket, Blender Live-Link, 실입력 자동화/워치독, 핫리로드)
 │   │
 │   └── [Layer 3: Pipeline, CLI & Game]
 │       ├── engine_pipeline     # [예정] asset_db(BLAKE3 manifest/태그/역참조 DAG), cook_3d(mesh.ingest_raw/.hfield),
@@ -251,3 +257,41 @@ ubuntunux-engine/
 - **기존 GLSL 병행 (`shaders/glsl/`):** `StoneAge`의 검증된 기존 GLSL 셰이더(`150`개)는 `glslangValidator -V` → `.spirv` + 동일한 `spirq` 리플렉션 검증으로 즉시 재사용합니다.
 - **공통 쿠킹 불변식:** PushConstant 블록 크기 `≤ 128 bytes`, `mat3` 16B 정렬 경계, 디스크립터 바인딩 테이블 정합성 자동 검사.
 - **환경 준비 (`Phase 0-B` 첫 작업):** 시스템 Vulkan SDK(`1.3.290.0`)의 `glslangValidator`는 바로 사용 가능하며, `slangc`는 공식 릴리스 바이너리를 고정 버전으로 설치해 `SLANGC` 환경 변수/`PATH` 체크를 `engine_pipeline::cook_shd`에 포함합니다.
+
+---
+
+## 8. 핵심 런타임 확장 규약 (v2.1 확정: 멀티스레딩 · 보안 스트리밍/네트워크 · 차세대 렌더링 · 다장르 대응)
+
+### 8.1 `Hybrid SimWorld` (순수 ECS 만능주의 배제)
+- **대량 공간/물리/군집 객체 (약 60%):** `hecs` ECS 컴포넌트 스토리지 사용.
+- **전역 규칙 · 경제 · 퀘스트 · 진행 상태 (싱글톤성 도메인):** `SimWorld` 내부의 명시적 **`Typed World Resources`** 구조체로 관리.
+- **UI 트리 · 장착/탑승/부모-자식 관계:** `SlotMap` 아레나 및 명시적 **`RelationTable`** 사용.
+- **Sim vs Cosmetic 분리:** 파편·연기·발자국 같은 순수 시각 효과는 로컬 코스메틱 월드로 격리해 `SimWorld`의 `EntityId` 할당기·`SeededRng`·`BLAKE3` 해시를 오염시키지 않습니다.
+
+### 8.2 3단 결정론 멀티스레딩 규약
+1. **Sim ↔ Render 파이프라이닝 (2-Frame Ring):** `Sim Thread`가 Tick `N+1`을 계산하는 동안 `Render Thread`는 불변 `RenderFramePacket(N)`을 읽어 RenderGraph 컴파일 및 Vulkan 커맨드 버퍼 병렬 기록을 수행합니다 (공유 `Mutex` 0%).
+2. **로직 내부 병렬화 (`rayon` Gather-Apply 필수):** `par_iter` 스레드 안에서 `Mutex`로 월드 상태를 직접 변경하는 것을 **엄격히 금지**합니다. 대량 연산(RTS 시야/길찾기, AI 유틸리티 점수, 포즈, 컬링)은 반드시 **`① Read-Only 병렬 읽기 → ② (EntityId, Delta) 수집 및 정렬 → ③ 단일 스레드 결정론 반영`**으로 작성합니다.
+3. **비동기 IO & GPU 업로드:** `VirtualAssetIo` 백그라운드 디코드 워커 풀 → **Vulkan Dedicated Transfer Queue + Timeline Semaphore** 업로드 → 준비 완료 시 Bindless 슬롯 원자적 스왑(프레임 드랍 0ms).
+
+### 8.3 네이티브 보안 스트리밍 · 업로드 · 멀티플레이 경계 (`ADR-007`)
+- **직접 `std::fs` 금지:** 시뮬레이션·렌더·게임 로직은 파일시스템을 직접 열지 않고 **`VirtualAssetIo` (`LocalFs` | `PakChunk` | `HttpCdnStreamCache`)** 트레이트만 사용합니다.
+- **네이티브 4중 보안 모델 (웹 브라우저 대비 동등 이상 안전성 + 무제약 용량):**
+  1. 순수 Rust **`rustls` (TLS 1.3)** 전송 (C OpenSSL 메모리 취약점 배제).
+  2. **`ed25519-dalek` 서명된 `asset_manifest.json`** 검증 후 청크 다운로드.
+  3. **스트리밍 `BLAKE3` 청크 무결성 검증** 통과 바이트만 파서·마운트 진입 허용.
+  4. **`unsafe_code = "forbid"` Rust 디코더 + 크기/해상도/재귀 한도 + Data-Only 패키지** (실행 코드 `.dll`/`.so` 다운로드 금지, 평면 Content-Addressed 캐시 파일명으로 `../` 경로 탐색 원천 차단, 원자적 tmp→rename & LRU 디스크 상한).
+- **즉시 플레이 UX:** 내장 초경량 Placeholder(1×1 색상, 바운딩 프록시, 무음)로 즉시 부팅 → 카메라 거리/가시성 우선 다운로드 → `0ms` Bindless 스왑.
+- **보안 업로드:** 클라우드 세이브·리플레이·텔레메트리·UGC는 로컬 JSON Schema & 용량 검증 + `BLAKE3` 체크섬 헤더 + 인증된 Presigned PUT / QUIC 스트림으로 전송.
+- **소규모 멀티플레이 어댑터 (`quinn` / `renet` / `ggrs`):** 모든 게임 로직 입력은 직렬화 가능한 **`(Tick, PlayerId, InputFrame)`** 버퍼만 소비하며, `SimWorld::snapshot/restore` + `BLAKE3` 해시로 서버 권한 롤백(FPS/RPG)과 결정론 락스텝(RTS) 양쪽을 모두 수용합니다.
+
+### 8.4 현대적 렌더링 파이프라인 · 차세대 패스 · 3계층 NPC AI
+- **메인 렌더링 축:** 무거운 전통 G-Buffer 대신 **`Depth/Thin Prepass (Hi-Z) + GPU-Driven Indirect Culling + Clustered Forward+`** 채택 (다수 동적 라이트 + PBR/카툰/반투명/2D/볼류메트릭 유연 혼합).
+- **지형 & 라이팅:** `HeightField`는 **`Hole Mask`(동굴 입구)** + `O(1)` 베이스 지형/물리용으로만 쓰고 3D 절벽/동굴 메쉬 BVH를 결합. 정적 큐브맵 단독 의존을 넘어 실시간 대기 스카이 프로브 + **경량 Diffuse Irradiance Probe Grid(DDGI-lite) / GTAO Bent Normal** (+ 선택형 `VK_KHR_ray_query`).
+- **차세대 패스 & AI 업스케일러:** **3D Froxel Volumetric Fog/Clouds/God-Rays**를 Phase 3 표준 패스로 도입하고, **3D Gaussian Splatting (`GaussianSplatPass`)**은 깊이 버퍼를 공유하는 선택형 RenderGraph 노드로만 분리합니다. 향후 DLSS/FSR/XeSS 연동을 위해 **Motion Vector(`prev_world_matrix`) + Reversed-Z Depth + Halton Jitter** 출력을 기본 규약으로 고정합니다.
+- **3계층 NPC AI:** ① 60Hz 결정론 반사(`UtilityBrain` + 초소형 `neural`), ② 1~5Hz 결정론 전술/서사(`NpcMind` + `StoryletDirector`/GOAP), ③ 오프라인 LLM 생성 + `SimWorld` 10만 틱 검증 후 정적 데이터화(선택형 로컬 소형 모델도 `SimWorld` 밖 비동기 `EngineCommand` 제안자로만 격리). 오브젝트는 **Smart Object Affordance 태그**로 상호작용 가능성을 선언합니다.
+
+### 8.5 5대 장르(`RPG`, `FPS`, `RTS`, `2D Sprite`, `Flight Sim`) 공통 유연성 규약
+1. **`Controller (PlayerId)` ↔ `Pawn/Entity` 분리:** 1인칭 몸체(FPS + 스냅샷 히트박스 리와인드), 3인칭 캐릭터(RPG), 유닛 선택 그룹(`SelectionSet`, RTS), 6-DoF 기체(비행 시뮬) 모두 동일 입력 경계로 제어.
+2. **6-DoF 쿼터니언 회전 적분:** 피치 ±90° 수직 상승/360° 롤 기동에서 짐벌락 원천 차단.
+3. **`Camera-Relative Rendering` (Phase 0-B 첫 셰이더부터 필수):** GPU 셰이더에는 항상 `(world_pos - camera_pos)` 상대 좌표만 `f32`로 전달하며, 대규모/비행 월드는 **`ChunkCoord(i32×3) + LocalOffset(f32×3)`**을 지원해 좌표 떨림을 제거.
+4. **2D / HD-2D 1급 지원:** `RenderFramePacket`에 **`SpriteBatch` / `TileChunk`**(Y-Sort, Z-Layer, 픽셀 스냅)와 직교 카메라(`orthographic_lh_reverse_z_vk`)를 기본 포함하고, `sim_kits` 내 `NavGrid` / `FlowField+Boids` / `Aerodynamics`는 장르별로 선택 조합합니다.
