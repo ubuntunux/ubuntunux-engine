@@ -5,6 +5,8 @@
 `RustEngine3D`(~6.7만 줄)와 `StoneAge`(~17.5만 줄)에 축적된 핵심 자산을 선별 이식하되, `static mut` 전역 포인터·라이프타임(`'a`) 전염·GPU-로직 결합을 제거하고 **엔진 9-크레이트(+ `game_next`) 도메인 통합 + 리소스 제작 3원화 + 웹 브라우저 `Data Atlas` + Zero-Step 자동 핫리로드 + MCP 닫힌 루프**로 재설계했습니다.
 
 > **업스트림 동기화 원칙:** `RustEngine3D`와 `StoneAge`는 계속 변경되므로, 기능을 옮겨올 때마다 [AGENTS.md](AGENTS.md)의 **Pre-Port Upstream Re-Audit 게이트**에 따라 최신 커밋을 재분석하고 설계/구현 계획 문서를 먼저 갱신합니다. (기준선 `2026-12-27`: `RustEngine3D @ aa6dab0`, `StoneAge @ 3b7015cf`)
+>
+> **실전 검증 프로젝트 (Living Testbed):** 외부 호스트 저장소 `GoldenHammer`(서브모듈 마운트)가 [상세 구현 계획서](docs/IMPLEMENTATION_PLAN.md)의 Phase 순서에 맞춰 **노드 기반 전략 캠페인 전선 시뮬레이션(동시 점령 · 보상 성장 vs 시간/인물 생존) + 결정론적 3D 액션 전투**로 본 엔진을 공동 검증합니다. 엔진 크레이트 자체는 5장르 범용 · 무전역 불변식을 유지합니다.
 
 ## 핵심 설계 축
 

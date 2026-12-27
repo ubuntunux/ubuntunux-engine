@@ -190,6 +190,8 @@ ubuntunux-engine/
 └── studio_web/                 # [예정: Phase 6] Data Atlas를 WebSocket 실시간 튜닝 슬라이더·커브·A/B 보드로 확장
 ```
 
+> **공동 개발 실전 검증 호스트 (`GoldenHammer`):** `ubuntunux-engine`은 범용 9-크레이트 토폴로지를 유지하며, 현재는 상위 저장소 `GoldenHammer`(서브모듈 마운트)가 `game_next`의 선행 Living Testbed 역할을 수행합니다. `GoldenHammer`의 **노드 기반 전략 캠페인(동시 점령 · 경로 의존적 전선 변화 · 보상 성장 vs 중요 인물 생존) + `60 Hz` 결정론적 3D 액션 전투** 루프를 통해 `Data Atlas` DAG(Phase 1), `SimWorld`/`OffMapSimState`/`sim-balance`(Phase 2), 65-bone 동적 무기 소켓(Phase 3~4), `ui_core` 캠페인 지도/HUD(Phase 5~6)를 순차 검증합니다.
+
 ### 4.2 현행 코드베이스(`RustEngine3D` + `StoneAge`) 이식 판정 매트릭스
 
 | 도메인 | 현행 소스 위치 | 판정 | 이식 목적지 및 변경 핵심 |

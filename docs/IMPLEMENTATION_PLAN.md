@@ -14,7 +14,7 @@
   - UI → **`sim_kits::ui_core` 선언형 `SlotMap` 2-Pass + Python 프로시저럴 텍스처 스크립트**
 - **AI 주도 구현 + 마일스톤 브리핑 (`ADR-005`):** AI가 구현·검증을 주도하고 단계 완료 시 핵심 계약·검증 결과를 브리핑합니다.
 - **작업 완료 4단계 게이트:** 모든 작업 종료 전 [`AGENTS.md`](../AGENTS.md)의 4단계 게이트(① 의도 대조 & `fmt`/`clippy`/`test`, ② 실행/플레이 테스트, ③ 변경 내역 점검 및 커밋 메시지 초안 제시 — 에이전트 직접 `git commit`/`git push` 금지, ④ 마일스톤 브리핑)를 통과합니다.
-- **게임 주도 실전 검증 + 엔진 로드맵 준수 & 문서 동시 갱신:** 동반 게임(`GoldenHammer`) 개발을 중심으로 필요한 엔진 기능을 실전 검증하되, **전체적인 개발 진행 순서는 본 문서의 Phase 로드맵을 따릅니다.** 각 작업/Phase 완료 시 엔진 문서(`README.md`, `docs/ARCHITECTURE.md`, `docs/IMPLEMENTATION_PLAN.md`)와 게임 쪽 문서를 항상 함께 업데이트합니다.
+- **게임 주도 실전 검증 + 엔진 로드맵 준수 & 문서 동시 갱신:** 동반 게임(`GoldenHammer`: 전략 지역 수복 캠페인 + 결정론적 3D 액션 전투 이중 루프) 개발을 중심으로 필요한 엔진 기능을 실전 검증하되, **전체적인 개발 진행 순서는 본 문서의 Phase 로드맵(Phase 0-A ~ Phase 6: `Data Atlas` DAG, `OffMapSimState`/`sim-balance` 경로·생존 시뮬레이션, 동적 무기 소켓, 캠페인 지도 UI 등)을 따릅니다.** 각 작업/Phase 완료 시 엔진 문서(`README.md`, `docs/ARCHITECTURE.md`, `docs/IMPLEMENTATION_PLAN.md`)와 게임 쪽 문서를 항상 함께 업데이트합니다.
 - **업스트림 재분석 우선 원칙 (Pre-Port Upstream Re-Audit):** `RustEngine3D` 및 `StoneAge`에서 기능/모듈을 옮겨올 때마다 최신 업스트림 커밋과 대상 파일을 읽기 전용으로 재분석하고 [`ARCHITECTURE.md`](ARCHITECTURE.md) 및 본 문서를 먼저 갱신합니다. (`2026-12-27` 기준선: `RustEngine3D @ aa6dab0`, `StoneAge @ 3b7015cf`)
 
 ### Core MVP 5대 축 (최소 실행 가능 엔진 기준)
