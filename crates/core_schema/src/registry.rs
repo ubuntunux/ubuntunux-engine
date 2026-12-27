@@ -2,6 +2,7 @@ use crate::command::{CommandReceipt, EngineCommand};
 use crate::diagnostic::Diagnostic;
 use crate::frame_packet::RenderFramePacket;
 use crate::query::{EngineQuery, QueryResponse};
+use crate::telemetry::{FlightRecorderEntry, OffscreenRenderTelemetry, ScreenSpaceEntityBbox};
 use crate::tuning::TuningParamDescriptor;
 use schemars::schema_for;
 use std::collections::BTreeMap;
@@ -31,6 +32,21 @@ pub fn dump_all_schemas() -> BTreeMap<String, serde_json::Value> {
         &mut schemas,
         "RenderFramePacket",
         schema_for!(RenderFramePacket),
+    );
+    insert(
+        &mut schemas,
+        "ScreenSpaceEntityBbox",
+        schema_for!(ScreenSpaceEntityBbox),
+    );
+    insert(
+        &mut schemas,
+        "OffscreenRenderTelemetry",
+        schema_for!(OffscreenRenderTelemetry),
+    );
+    insert(
+        &mut schemas,
+        "FlightRecorderEntry",
+        schema_for!(FlightRecorderEntry),
     );
     schemas
 }

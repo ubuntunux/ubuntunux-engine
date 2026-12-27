@@ -1,12 +1,14 @@
-use crate::components::{ActorMeta, LinearVelocity, PrevTransform, RenderMeshBinding};
+use crate::components::{ActorMeta, LinearVelocity, PrevTransform};
 use crate::entity_map::EntityTable;
+use crate::extract::extract_render_packet;
+use crate::flight_recorder::FlightRecorder;
 use crate::registry::{ComponentRegistry, normalize_json_negative_zero};
 use crate::snapshot::{DryRunReport, WorldSnapshot};
 use core_ids::{AssetGuid, EntityId};
 use core_math::{SeededRng, Transform, UnitQuat, Vec3};
 use core_schema::{
-    CameraState, CommandReceipt, Diagnostic, DrawItem, EngineCommand, EngineQuery,
-    EntitySnapshotDto, EnvironmentFrameState, QueryResponse, RenderFramePacket, TuningStore,
+    CameraState, CommandReceipt, Diagnostic, EngineCommand, EngineQuery, EntitySnapshotDto,
+    EnvironmentFrameState, FlightRecorderEventKind, QueryResponse, RenderFramePacket, TuningStore,
     WorldSummaryData,
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -39,6 +41,7 @@ pub struct SimWorld {
     registry: ComponentRegistry,
     entities: EntityTable,
     ecs: hecs::World,
+    flight_recorder: FlightRecorder,
 }
 
 impl std::fmt::Debug for SimWorld {
@@ -72,6 +75,7 @@ impl Clone for SimWorld {
             registry: self.registry.clone(),
             entities: dst_entities,
             ecs: dst_ecs,
+            flight_recorder: self.flight_recorder.clone(),
         }
     }
 }
@@ -96,6 +100,7 @@ impl SimWorld {
             registry: ComponentRegistry::with_core_components(),
             entities: EntityTable::new(),
             ecs: hecs::World::new(),
+            flight_recorder: FlightRecorder::default(),
         }
     }
 
@@ -135,6 +140,28 @@ impl SimWorld {
         &self.tuning
     }
 
+    pub fn flight_recorder(&self) -> &FlightRecorder {
+        &self.flight_recorder
+    }
+
+    pub fn record_flight_event(
+        &mut self,
+        category: impl Into<String>,
+        entity: Option<EntityId>,
+        payload: serde_json::Value,
+    ) {
+        self.flight_recorder
+            .record_custom(self.tick, category, entity, payload);
+    }
+
+    pub(crate) fn entities_table(&self) -> &EntityTable {
+        &self.entities
+    }
+
+    pub(crate) fn ecs_world(&self) -> &hecs::World {
+        &self.ecs
+    }
+
     pub fn register_component<C>(&mut self, name: &str)
     where
         C: hecs::Component + Clone + Serialize + DeserializeOwned,
@@ -153,22 +180,38 @@ impl SimWorld {
         archetype: Option<AssetGuid>,
         transform: Transform,
     ) -> EntityId {
+        let name_str = name.into();
         let ecs_entity = self.ecs.spawn((
             ActorMeta {
-                name: name.into(),
+                name: name_str.clone(),
                 archetype,
             },
             transform,
             PrevTransform(transform),
         ));
-        self.entities.alloc(ecs_entity)
+        let id = self.entities.alloc(ecs_entity);
+        self.flight_recorder.record(
+            self.tick,
+            FlightRecorderEventKind::EntitySpawned {
+                entity: id,
+                name: name_str,
+            },
+        );
+        id
     }
 
     pub fn despawn(&mut self, entity: EntityId) -> bool {
         let Some(ecs_entity) = self.entities.free(entity) else {
             return false;
         };
-        self.ecs.despawn(ecs_entity).is_ok()
+        let removed = self.ecs.despawn(ecs_entity).is_ok();
+        if removed {
+            self.flight_recorder.record(
+                self.tick,
+                FlightRecorderEventKind::EntityDespawned { entity },
+            );
+        }
+        removed
     }
 
     pub fn is_alive(&self, entity: EntityId) -> bool {
@@ -232,6 +275,12 @@ impl SimWorld {
         }
 
         self.tick += 1;
+        self.flight_recorder.record(
+            self.tick,
+            FlightRecorderEventKind::TickAdvanced {
+                entity_count: self.entities.alive_count(),
+            },
+        );
     }
 
     pub fn step_n(&mut self, ticks: u32) {
@@ -241,6 +290,24 @@ impl SimWorld {
     }
 
     pub fn apply_command(&mut self, command_index: usize, cmd: &EngineCommand) -> CommandReceipt {
+        let receipt = self.execute_command_inner(command_index, cmd);
+        self.flight_recorder.record(
+            self.tick,
+            FlightRecorderEventKind::CommandApplied {
+                command_index,
+                command_kind: command_kind_name(cmd).to_owned(),
+                applied: receipt.applied,
+                spawned_entity: receipt.spawned_entity,
+            },
+        );
+        receipt
+    }
+
+    fn execute_command_inner(
+        &mut self,
+        command_index: usize,
+        cmd: &EngineCommand,
+    ) -> CommandReceipt {
         match cmd {
             EngineCommand::LoadScene { scene } => {
                 self.active_scene = Some(*scene);
@@ -476,54 +543,21 @@ impl SimWorld {
 
     /// Extracts an immutable `RenderFramePacket` in canonical entity order.
     pub fn extract_render_packet(&self, alpha: f32) -> RenderFramePacket {
-        let a = alpha.clamp(0.0, 1.0);
-        let mut opaque_draws = Vec::new();
-        let mut transparent_draws = Vec::new();
+        extract_render_packet(self, alpha)
+    }
+}
 
-        for (id, ecs_entity) in self.entities.iter_canonical() {
-            let Ok(binding) = self.ecs.get::<&RenderMeshBinding>(ecs_entity) else {
-                continue;
-            };
-            let Ok(curr) = self.ecs.get::<&Transform>(ecs_entity) else {
-                continue;
-            };
-            let prev = self
-                .ecs
-                .get::<&PrevTransform>(ecs_entity)
-                .map(|p| p.0)
-                .unwrap_or(*curr);
-
-            let interpolated = prev.lerp(&curr, a);
-            let world_mat = interpolated.to_matrix();
-            let draw = DrawItem {
-                entity: id,
-                mesh: binding.mesh,
-                material: binding.material,
-                world_matrix: interpolated.to_cols_array_2d(),
-                prev_world_matrix: prev.to_cols_array_2d(),
-                world_aabb: binding.local_aabb.transform_by_matrix(&world_mat),
-                skin_offset: None,
-                skin_count: 0,
-            };
-
-            if binding.transparent {
-                transparent_draws.push(draw);
-            } else {
-                opaque_draws.push(draw);
-            }
-        }
-
-        RenderFramePacket {
-            tick: self.tick,
-            alpha: a,
-            camera: self.camera.clone(),
-            environment: self.environment.clone(),
-            opaque_draws,
-            transparent_draws,
-            skin_matrices: Vec::new(),
-            ui_primitives: Vec::new(),
-            debug_primitives: Vec::new(),
-        }
+fn command_kind_name(cmd: &EngineCommand) -> &'static str {
+    match cmd {
+        EngineCommand::LoadScene { .. } => "load_scene",
+        EngineCommand::SpawnActor { .. } => "spawn_actor",
+        EngineCommand::DespawnActor { .. } => "despawn_actor",
+        EngineCommand::SetTransform { .. } => "set_transform",
+        EngineCommand::PatchComponent { .. } => "patch_component",
+        EngineCommand::SetTuningParam { .. } => "set_tuning_param",
+        EngineCommand::HotReloadAsset { .. } => "hot_reload_asset",
+        EngineCommand::StepSimulation { .. } => "step_simulation",
+        EngineCommand::ResetSimulation { .. } => "reset_simulation",
     }
 }
 

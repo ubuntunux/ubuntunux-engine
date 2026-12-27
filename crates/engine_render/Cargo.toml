@@ -1,0 +1,27 @@
+[package]
+name = "engine_render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+
+[dependencies]
+ash.workspace = true
+ash-window.workspace = true
+core_ids.workspace = true
+core_math.workspace = true
+core_schema.workspace = true
+ddsfile.workspace = true
+gltf.workspace = true
+image.workspace = true
+nalgebra.workspace = true
+raw-window-handle.workspace = true
+serde.workspace = true
+thiserror.workspace = true

@@ -57,6 +57,15 @@ impl Default for EnvironmentFrameState {
     }
 }
 
+fn identity_matrix() -> [[f32; 4]; 4] {
+    [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
 /// Immutable per-instance draw submission emitted by `SimWorld`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DrawItem {
@@ -67,6 +76,12 @@ pub struct DrawItem {
     pub world_matrix: [[f32; 4]; 4],
     /// Column-major 4x4 previous-tick world transform (motion vectors / TAA).
     pub prev_world_matrix: [[f32; 4]; 4],
+    /// Column-major 4x4 interpolated transform with camera position subtracted in `f64` on CPU.
+    #[serde(default = "identity_matrix")]
+    pub camera_relative_matrix: [[f32; 4]; 4],
+    /// Column-major 4x4 previous-tick transform with camera position subtracted in `f64` on CPU.
+    #[serde(default = "identity_matrix")]
+    pub prev_camera_relative_matrix: [[f32; 4]; 4],
     pub world_aabb: Aabb,
     pub skin_offset: Option<u32>,
     pub skin_count: u32,

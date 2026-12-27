@@ -3,11 +3,15 @@
 
 mod components;
 mod entity_map;
+mod extract;
+mod flight_recorder;
 mod registry;
 mod snapshot;
 mod world;
 
 pub use components::{ActorMeta, LinearVelocity, PrevTransform, RenderMeshBinding};
+pub use extract::camera_relative_transform_matrix;
+pub use flight_recorder::{DEFAULT_FLIGHT_RECORDER_CAPACITY, FlightRecorder};
 pub use registry::{ComponentRegistry, ComponentRegistryError};
 pub use snapshot::{DryRunReport, WorldSnapshot};
 pub use world::{SimConfig, SimWorld};
@@ -228,5 +232,53 @@ mod tests {
         assert_eq!(p_mid.opaque_draws[0].world_matrix[3][0], 5.0);
         assert_eq!(p1.opaque_draws[0].world_matrix[3][0], 10.0);
         assert_eq!(p_mid.opaque_draws[0].prev_world_matrix[3][0], 0.0);
+    }
+
+    #[test]
+    fn camera_relative_matrix_subtracts_in_f64_at_large_world_offset() {
+        let mut world = SimWorld::default();
+        let cam_pos = Vec3::new(100_000.0, 2.0, -100_000.0);
+        world.camera_mut().position = cam_pos;
+        world.camera_mut().target = cam_pos + Vec3::new(0.0, 0.0, 5.0);
+
+        let mesh = AssetGuid::from_logical_path("meshes/cube.gltf");
+        let mat = AssetGuid::from_logical_path("materials/default.matinst");
+        let entity_pos = Vec3::new(100_003.25, 2.5, -99_996.5);
+        let id = world.spawn_actor("far_actor", None, Transform::from_position(entity_pos));
+        world.insert_component(
+            id,
+            RenderMeshBinding {
+                mesh,
+                material: mat,
+                local_aabb: Aabb::UNIT,
+                transparent: false,
+            },
+        );
+
+        let packet = world.extract_render_packet(1.0);
+        let rel = packet.opaque_draws[0].camera_relative_matrix[3];
+        assert!((rel[0] - 3.25).abs() < 1e-4, "rel.x={}", rel[0]);
+        assert!((rel[1] - 0.5).abs() < 1e-4, "rel.y={}", rel[1]);
+        assert!((rel[2] - 3.5).abs() < 1e-4, "rel.z={}", rel[2]);
+    }
+
+    #[test]
+    fn flight_recorder_ring_buffer_evicts_and_matches_across_twin_runs() {
+        let mut a = populate_test_world(123, 4);
+        let mut b = populate_test_world(123, 4);
+        a.step_n(650);
+        b.step_n(650);
+        assert_eq!(a.flight_recorder().len(), DEFAULT_FLIGHT_RECORDER_CAPACITY);
+        assert_eq!(a.flight_recorder(), b.flight_recorder());
+        let range = a.flight_recorder().entries_in_tick_range(640, 645);
+        assert_eq!(range.len(), 6);
+
+        let mut custom = FlightRecorder::new(3);
+        for i in 0..5 {
+            custom.record_custom(i, "probe", None, serde_json::json!({"i": i}));
+        }
+        assert_eq!(custom.len(), 3);
+        assert_eq!(custom.entries().front().unwrap().tick, 2);
+        assert_eq!(custom.entries().back().unwrap().tick, 4);
     }
 }

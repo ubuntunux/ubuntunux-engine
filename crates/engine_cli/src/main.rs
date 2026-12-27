@@ -1,4 +1,5 @@
 mod fixtures;
+mod offscreen;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -53,6 +54,36 @@ enum Command {
     InspectFixtures {
         #[arg(long, default_value = "/mnt/Workspace/StoneAge/resources")]
         resources_dir: PathBuf,
+    },
+    /// Verify dual-frontend (Slang + GLSL) SPIR-V compilation and `spirq` reflection.
+    CheckShaders {
+        #[arg(long)]
+        shaders_dir: Option<PathBuf>,
+    },
+    /// Render a static glTF mesh + DDS texture offscreen with Vulkan 1.3 and emit PNG + telemetry.
+    OffscreenShot {
+        #[arg(long, default_value = "meshes/props/power_stone.gltf")]
+        mesh: String,
+        #[arg(long, default_value = "textures/props/power_stone_base.dds")]
+        texture: String,
+        #[arg(long, default_value = "/mnt/Workspace/StoneAge/resources")]
+        resources_dir: PathBuf,
+        #[arg(long)]
+        shaders_dir: Option<PathBuf>,
+        #[arg(long, default_value = "/tmp/engine_offscreen.png")]
+        out_png: PathBuf,
+        #[arg(long)]
+        out_telemetry: Option<PathBuf>,
+        #[arg(long)]
+        out_bboxes: Option<PathBuf>,
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+        #[arg(long, default_value_t = 720)]
+        height: u32,
+        #[arg(long, default_value_t = 10)]
+        ticks: u32,
+        #[arg(long)]
+        no_validation: bool,
     },
 }
 
@@ -293,5 +324,31 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
+        Command::CheckShaders { shaders_dir } => offscreen::run_check_shaders(shaders_dir),
+        Command::OffscreenShot {
+            mesh,
+            texture,
+            resources_dir,
+            shaders_dir,
+            out_png,
+            out_telemetry,
+            out_bboxes,
+            width,
+            height,
+            ticks,
+            no_validation,
+        } => offscreen::run_offscreen_shot(offscreen::OffscreenShotArgs {
+            mesh,
+            texture,
+            resources_dir,
+            shaders_dir,
+            out_png,
+            out_telemetry,
+            out_bboxes,
+            width,
+            height,
+            ticks,
+            no_validation,
+        }),
     }
 }

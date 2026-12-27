@@ -90,3 +90,55 @@ fn inspect_fixtures_scans_temp_directory_readonly() {
     assert_eq!(parsed["counts_by_extension"]["dds"], 1);
     assert_eq!(parsed["counts_by_extension"]["bank"], 1);
 }
+
+#[test]
+fn check_shaders_verifies_slang_and_glsl_frontends() {
+    let out = Command::new(cli_bin())
+        .args(["check-shaders"])
+        .output()
+        .expect("run check-shaders");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    assert_eq!(parsed["slang_vertex"]["entry_point"], "vs_main");
+    assert_eq!(parsed["slang_fragment"]["entry_point"], "fs_main");
+    assert_eq!(parsed["slang_vertex"]["push_constant_bytes"], 96);
+    assert_eq!(parsed["glsl_compute"]["push_constant_bytes"], 16);
+}
+
+#[test]
+fn offscreen_shot_renders_stoneage_fixture_when_available() {
+    let fixture =
+        std::path::Path::new("/mnt/Workspace/StoneAge/resources/meshes/props/power_stone.gltf");
+    if !fixture.is_file() {
+        return;
+    }
+    let out_png = std::env::temp_dir().join(format!("engine_cli_smoke_{}.png", std::process::id()));
+    let out = Command::new(cli_bin())
+        .args([
+            "offscreen-shot",
+            "--width",
+            "320",
+            "--height",
+            "180",
+            "--out-png",
+            out_png.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run offscreen-shot");
+    let png_exists = out_png.is_file();
+    let _ = fs::remove_file(&out_png);
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(png_exists);
+    let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    assert_eq!(parsed["telemetry"]["validation_error_count"], 0);
+    assert_eq!(parsed["telemetry"]["validation_warning_count"], 0);
+    assert_eq!(parsed["telemetry"]["entity_bboxes"][0]["visible"], true);
+}

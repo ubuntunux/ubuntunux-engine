@@ -1,13 +1,16 @@
 //! Layer 0 protocol and data-boundary schemas shared across simulation,
 //! rendering, CLI, tests, and MCP tooling.
 
+mod asset_io;
 mod command;
 mod diagnostic;
 mod frame_packet;
 mod query;
 mod registry;
+mod telemetry;
 mod tuning;
 
+pub use asset_io::{AssetIoError, InMemoryAssetIo, VirtualAssetIo, normalize_logical_path};
 pub use command::{CommandReceipt, EngineCommand};
 pub use diagnostic::{Diagnostic, Severity};
 pub use frame_packet::{
@@ -15,6 +18,10 @@ pub use frame_packet::{
 };
 pub use query::{EngineQuery, EntitySnapshotDto, QueryResponse, WorldSummaryData};
 pub use registry::dump_all_schemas;
+pub use telemetry::{
+    FlightRecorderEntry, FlightRecorderEventKind, GpuPassTimingReport, OffscreenRenderTelemetry,
+    ScreenSpaceEntityBbox,
+};
 pub use tuning::{TuningParamDescriptor, TuningStore};
 
 #[cfg(test)]
@@ -31,8 +38,11 @@ mod tests {
             "Diagnostic",
             "EngineCommand",
             "EngineQuery",
+            "FlightRecorderEntry",
+            "OffscreenRenderTelemetry",
             "QueryResponse",
             "RenderFramePacket",
+            "ScreenSpaceEntityBbox",
             "TuningParamDescriptor",
         ];
         for key in expected {
@@ -87,6 +97,8 @@ mod tests {
                 material: scene,
                 world_matrix: Transform::IDENTITY.to_cols_array_2d(),
                 prev_world_matrix: Transform::IDENTITY.to_cols_array_2d(),
+                camera_relative_matrix: Transform::IDENTITY.to_cols_array_2d(),
+                prev_camera_relative_matrix: Transform::IDENTITY.to_cols_array_2d(),
                 world_aabb: Aabb::UNIT,
                 skin_offset: None,
                 skin_count: 0,
@@ -102,5 +114,28 @@ mod tests {
         let p_json = serde_json::to_string(&packet).unwrap();
         let p_decoded: RenderFramePacket = serde_json::from_str(&p_json).unwrap();
         assert_eq!(p_decoded, packet);
+    }
+
+    #[test]
+    fn normalize_logical_path_blocks_traversal_and_in_memory_io_works() {
+        assert_eq!(
+            normalize_logical_path(r"./meshes\props\power_stone.gltf").unwrap(),
+            "meshes/props/power_stone.gltf"
+        );
+        assert_eq!(
+            normalize_logical_path("/textures/a.dds").unwrap(),
+            "textures/a.dds"
+        );
+        assert!(normalize_logical_path("../etc/passwd").is_err());
+        assert!(normalize_logical_path("meshes/../../secret").is_err());
+        assert!(normalize_logical_path("C:/windows/system32").is_err());
+        assert!(normalize_logical_path("foo\0bar").is_err());
+        assert!(normalize_logical_path("./").is_err());
+
+        let mut io = InMemoryAssetIo::new();
+        io.insert("meshes/test.bin", vec![1, 2, 3, 4]).unwrap();
+        assert!(io.exists("./meshes\\test.bin"));
+        assert!(!io.exists("meshes/missing.bin"));
+        assert_eq!(io.read_bytes("meshes/test.bin").unwrap(), vec![1, 2, 3, 4]);
     }
 }

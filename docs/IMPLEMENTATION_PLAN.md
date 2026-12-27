@@ -18,7 +18,7 @@
 
 ### Core MVP 5대 축 (최소 실행 가능 엔진 기준)
 1. 무전역 커널 (`core_ids`, `core_math`, `core_schema`, `sim_world`) — **Phase 0-A (완료)**
-2. SPIR-V(Slang + GLSL) 헤드리스 Vulkan 1.3 오프스크린 렌더러 (`engine_pipeline::cook_shd`, `engine_render` 최소판) — **Phase 0-B**
+2. SPIR-V(Slang + GLSL) 헤드리스 Vulkan 1.3 오프스크린 렌더러 (`engine_pipeline::cook_shd`, `engine_render` 최소판) — **Phase 0-B (완료)**
 3. 에셋 DB·쿠커·웹 `Data Atlas` + **조기 Auto-Cook Watcher & 라이브 핫리로드** (`engine_pipeline`, `tools/visualize_data.py`, `engine_runtime` 최소판) — **Phase 1**
 4. 순수 CPU 게임플레이 키트 (`sim_kits`: `spatial`, `navigation`, `motor`, 필요 시 `physics`(`rapier3d`)) — **Phase 2**
 5. Blender 통합 애드온(`mesh`/`model`/`fx`/`scene`/`scenario` + Live-Link) & 3D 오디오/UI/워치독 완성 — **Phase 4 ~ 5**
@@ -29,7 +29,7 @@
 
 ```mermaid
 flowchart LR
-    P0A["Phase 0-A: Pure Kernel & CLI (완료)"] --> P0B["Phase 0-B: SPIR-V(Slang+GLSL) & Vulkan Offscreen"]
+    P0A["Phase 0-A: Pure Kernel & CLI (완료)"] --> P0B["Phase 0-B: SPIR-V(Slang+GLSL) & Vulkan Offscreen (완료)"]
     P0B --> P1["Phase 1: engine_pipeline, Data Atlas & Auto-Cook Hot-Reload"]
     P1 --> P2["Phase 2: Pure CPU sim_kits & sim-balance"]
     P1 --> P3["Phase 3: RenderGraph, Early Look-Dev & Features"]
@@ -50,7 +50,7 @@ flowchart LR
 
 ---
 
-### Phase 0-B: SPIR-V 듀얼 프론트엔드(Slang + GLSL) & 헤드리스 Vulkan 1.3 오프스크린 관통
+### Phase 0-B: SPIR-V 듀얼 프론트엔드(Slang + GLSL) & 헤드리스 Vulkan 1.3 오프스크린 관통 *(완료)*
 
 - **목표:** 스왑체인/창 없이 `StoneAge`의 실제 정적 `.gltf` 메쉬 1개와 `.dds` 텍스처 1장을 SPIR-V 리플렉션 파이프라인 + Vulkan 1.3(`DynamicRendering` + `Synchronization2`)으로 오프스크린 렌더링하여 PNG와 GPU 타임스탬프 JSON을 뽑습니다.
 - **작업 목록:**
@@ -59,9 +59,10 @@ flowchart LR
   3. **`shaders/` (초기):** `slang/common/camera.slang`, `slang/passes/static_pbr.slang` (+ Compute/PostFX GLSL 호환 샘플 1종 검증) — **CPU(`extract_render_packet`)에서 `f64`/청크 차이로 계산된 `camera_relative_matrix`를 받는 `Camera-Relative Rendering` 첫 셰이더부터 적용**.
   4. **`crates/engine_render` (최소 `rhi`, `rhi_vk`):** Swapchain 없는 헤드리스 Vulkan 1.3 인스턴스/디바이스(RTX 4080 SUPER 등 Discrete GPU 우선 + VVL 활성), `DynamicRendering` + `Synchronization2` 단일 컬러/뎁스 오프스크린 타겟, `GpuProfiler` 타임스탬프, PNG readback. **의존성 역전으로 하위 경계에 `VirtualAssetIo` 트레이트를 정의하고 CLI가 `LocalFsProvider`를 주입 (직접 `std::fs` 호출 금지).**
   5. **`engine_cli offscreen-shot`:** `SimWorld` → `RenderFramePacket` → `engine_render` 연결, **2D 스크린 바운딩 박스 ↔ `EntityId` 역매핑 JSON**, PNG + `telemetry.json` 출력 및 **`sim_world` 초기 `FlightRecorder` 이벤트 링버퍼 훅** 연결.
-- **완료 검증 게이트 (Exit Gate):**
-  - `engine_cli offscreen-shot`이 `StoneAge` 실제 `.gltf` + `.dds` 1종을 1초 이내 정상 PNG + 2D `EntityId` BBox JSON + `gpu_ms` `telemetry.json`으로 출력 (PNG 시각 확인 포함)
-  - Slang/GLSL 듀얼 SPIR-V 리플렉션 통과 및 Vulkan Validation Layer 에러/경고 **0건**
+- **완료 검증 결과 (Exit Gate 통과):**
+  - `slangc v2026.24.2` + `glslangValidator 14.3.0` + `spirq 1.3.0` 듀얼 프론트엔드 검증 통과 (`static_pbr.slang` VS/FS push constant `96B`, `tonemap_luma.comp` GLSL push constant `16B`, `> 128B` 거부 네거티브 테스트 통과)
+  - `engine_cli offscreen-shot`이 `StoneAge` 실제 `power_stone.gltf`(456 verts, 152 tris) + `power_stone_base.dds`(1024×1024 BC1 sRGB, 11 mips)을 RTX 4080 SUPER에서 `220.2 ms`(GPU `0.156 ms`) 내 정상 PNG + 2D `EntityId` BBox JSON(`visible: true`) + `telemetry.json`으로 출력, PNG 시각 확인 완료
+  - Vulkan 1.3 Validation Layer 에러 **0건**, 경고 **0건** (`DynamicRendering` + `Synchronization2`, `VirtualAssetIo` 경계, `FlightRecorder` 링버퍼, `engine_runtime` 실행 루프/그레이스풀 종료 포함)
 
 ---
 
