@@ -43,34 +43,21 @@ ubuntunux-engine/
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   └── IMPLEMENTATION_PLAN.md
-├── asset_layer.json            # ADR-012: 엔진 기본 에셋 레이어 매니페스트 (`ubuntunux-engine`)
+├── asset_layer.json            # ADR-012: 엔진 기본 에셋 레이어 매니페스트 (`ubuntunux-engine`, `shaders -> ubuntunux_asset_manager/shaders`)
 ├── assets/                     # ADR-012: 엔진 기본 런타임 에셋 (`assets/<domain>/engine/...`, 9개 파일)
 ├── assets_src/                 # ADR-012: 엔진 레이어 `.blend` 소스 규칙 안내
+├── ubuntunux_asset_manager/    # 공용 서브모듈 (0% 런타임 의존성: core_ids/math/schema, engine_pipeline, forge_cli, spec, shaders, blender_addon_v2, studio_web, tools/audio, visualize_data.py, cleanup_tmp_runs.py)
 ├── tools/
-│   ├── audio/                         # ADR-013: 폐루프 프로시저럴 오디오 도구 (dsp_core, sc_pipeline, audit_audio, _template_nrt.scd, tests/)
 │   ├── build_engine_assets_blender.py # ADR-012: `LayerExportContext` 기반 엔진 기본 에셋 빌더
-│   ├── cleanup_tmp_runs.py # StoneAge 방식 로컬 tmp/<YYYYMMDD_HHMMSS>_<tag>/ 자동 정리기 (7일 / 20개 / 500 MB, 최소 1개 유지)
-│   ├── verify_engine.py    # 엔진 단독 검증 러너 (`run_test.sh` 진입점)
-│   └── visualize_data.py   # Phase 1-C/2: 서버리스 정적 HTML / 로컬 서버 4-뷰 웹 Data Atlas (+ sim-balance / FunProxyReport 차트)
-├── run_test.sh             # 로컬 tmp/ 보관 + 자동 정리 통합 검증 진입점
-├── blender_addon_v2/     # Phase 4+: Blender 5.3.1 5종 익스포터 + asset_layer.py(레이어 격리 v2.1.0) + ingest_raw(.blend 저장) + 순수 Python 4방향 프리뷰 + Live-Link
-├── spec/                 # 언어 중립 계약 번들 (ASSET_FORMAT_SPEC.md, schemas/*.schema.json 27종, golden_fixtures/ 33KB, verify_cross_lang.py)
-├── studio_web/           # Phase 6: WebSocket 양방향 실시간 튜닝 슬라이더·커브·A/B 프리셋 보드 + 리포트 통합 UI
-├── shaders/
-│   ├── slang/            # common/camera.slang, passes/{static_pbr,skinned_pbr,landscape_cdlod,sprite_2d}.slang
-│   └── glsl/             # postfx/{tonemap_luma,lookdev_postfx}.comp, culling/hiz_cull.comp, volumetrics/froxel_fog.comp, ocean/fft_ocean.comp
-└── crates/
-    ├── core_ids/         # Layer 0: Handle<T>, HandleAllocator, HandleArena, AssetGuid
-    ├── core_math/        # Layer 0: LH Y-Up, intrinsic Y-Z-X Euler, Reversed-Z, Ortho, Halton(2,3), Aabb/Obb, SeededRng
-    ├── core_schema/      # Layer 0: 프로토콜, FramePacket(+Sprite2d/TileChunk/LookDev/Halton), VirtualAssetIo, AssetManifest, Cooking/Filmstrip/HotReload, TuningStore(generation)
-    ├── sim_world/        # Layer 1: Hybrid SimWorld, 8페이즈 SimPlugin/SimSchedule, BehaviorRegistry, TypedResources, RelationTable, CosmeticWorld, rayon parallel_gather_apply, FlightRecorder, ReplayBundle Diff
-    ├── sim_kits/         # Layer 1: spatial(.hfield/BVH/Chunk), physics(rapier3d 0.36), navigation(A*/FlowField/Boids), motor(6-DoF/SpringArm), agent_ai(6종), scenario_coop, playtest_eval(4종 봇/ImpactSync/LocomotionFeel), ui_core(SlotMap 2-Pass/ClipMask/9-Slice/포커스)
-    ├── engine_render/    # Layer 2: Vulkan 1.3 DynamicRendering/Sync2/Dedicated Transfer Queue 프로브, L1VramPool(gpu-allocator), RenderGraph(11 Feature), Zero-Pop LOD/STBN/CDLOD, 65-bone Skinning/MasterPose/Sockets, 2D SpriteBatch, font(swash 한글 TTF), LookDev Compute PostFX, SSIM, 3×4 Filmstrip/AOV
-    ├── engine_runtime/   # Layer 2: VFS(LocalFs, UBPK Pak, L3 CAS, TLS 1.3 CDN, 4-Lane), AutoCookWatcher, HotReloadBridge, LiveLinkServer, StudioServer(RFC 6455 WS), platform(2-Frame Ring/TransferQueueCoordinator), audio(vorbis_rs 3D 공간 오디오), net(UDP 루프백/롤백/보안 업로드), watchdog, runner
-    ├── engine_pipeline/  # Layer 3: asset_db, cook_3d(.hfield/LOD0..3/HLOD/Impostor), cook_tex(PBR/ORM/BC7 Mip-Tail), cook_audio(Foley+.scd NRT/LUFS/OGG), cook_shd(13모듈 스위트 + .spv/.reflect.json 디스크 출력)
-    ├── forge_cli/        # Layer 3 (0% 런타임 의존성): 전 언어(Rust/Haskell/Zig) 공용 쿠커/MCP(8도구)/골든 픽스처 검증기
-    ├── engine_cli/       # Layer 3: dump-schemas, headless-sim, inspect-fixtures, asset-db, asset-layers, cook-tex, cook-audio, cook-shd, mcp-asset(8도구), atlas, capture-filmstrip, check-shaders, offscreen-shot, sim-balance, npc-soak, replay-debug, phase3-bench, ingest-raw, livelink-test, phase5-verify, studio
-    └── game_next/        # Layer 3: "Hearth & Ruin Frontier" 차기작 범용성 버티컬 슬라이스 (domain/balance/app/verify-e2e)
+│   └── verify_engine.py        # 엔진 단독 검증 러너 (`run_test.sh` 진입점)
+├── run_test.sh                 # 로컬 tmp/ 보관 + 자동 정리 통합 검증 진입점
+└── crates/                     # 엔진 전용 6-크레이트 (`core_*`, `engine_pipeline`, `forge_cli`는 서브모듈에서 path 참조)
+    ├── sim_world/              # Layer 1: Hybrid SimWorld, 8페이즈 SimPlugin/SimSchedule, BehaviorRegistry, TypedResources, RelationTable, CosmeticWorld, rayon parallel_gather_apply, FlightRecorder, ReplayBundle Diff
+    ├── sim_kits/               # Layer 1: spatial(.hfield/BVH/Chunk), physics(rapier3d 0.36), navigation(A*/FlowField/Boids), motor(6-DoF/SpringArm), agent_ai(6종), scenario_coop, playtest_eval(4종 봇/ImpactSync/LocomotionFeel), ui_core(SlotMap 2-Pass/ClipMask/9-Slice/포커스)
+    ├── engine_render/          # Layer 2: Vulkan 1.3 DynamicRendering/Sync2/Dedicated Transfer Queue 프로브, L1VramPool(gpu-allocator), RenderGraph(11 Feature), Zero-Pop LOD/STBN/CDLOD, 65-bone Skinning/MasterPose/Sockets, 2D SpriteBatch, font(swash 한글 TTF), LookDev Compute PostFX, SSIM, 3×4 Filmstrip/AOV
+    ├── engine_runtime/         # Layer 2: VFS(LocalFs, UBPK Pak, L3 CAS, TLS 1.3 CDN, 4-Lane), AutoCookWatcher, HotReloadBridge, LiveLinkServer, StudioServer(RFC 6455 WS), platform(2-Frame Ring/TransferQueueCoordinator), audio(vorbis_rs 3D 공간 오디오), net(UDP 루프백/롤백/보안 업로드), watchdog, runner
+    ├── engine_cli/             # Layer 3: dump-schemas, headless-sim, inspect-fixtures, asset-db, asset-layers, cook-tex, cook-audio, cook-shd, mcp-asset(8도구), atlas, capture-filmstrip, check-shaders, offscreen-shot, sim-balance, npc-soak, replay-debug, phase3-bench, ingest-raw, livelink-test, phase5-verify, studio
+    └── game_next/              # Layer 3: "Hearth & Ruin Frontier" 차기작 범용성 버티컬 슬라이스 (domain/balance/app/verify-e2e)
 ```
 
 ## 빠른 시작
@@ -87,15 +74,15 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# 에셋 레이어 오버레이 검증 및 Blender 레이어 단위 테스트 (`ADR-012`)
+# 에셋 레이어 오버레이 검증 및 Blender 레이어 단위 테스트 (`ADR-012`, `ubuntunux_asset_manager` 서브모듈)
 cargo run --release -p engine_cli -- asset-layers --project-root . --strict \
   --resolve assets/meshes/engine/unit_cube.gltf
-python3 -m unittest discover -s blender_addon_v2/tests -t .
+(cd ubuntunux_asset_manager && python3 -m unittest discover -s blender_addon_v2/tests -t .)
 
 # 폐루프 프로시저럴 오디오 파이프라인 · 감사 · 단위 테스트 (`ADR-013`)
-python3 -m unittest discover -s tools/audio/tests -t tools/audio
-python3 tools/audio/sc_pipeline.py --self-test
-python3 tools/audio/audit_audio.py --project-root .
+(cd ubuntunux_asset_manager && python3 -m unittest discover -s tools/audio/tests -t tools/audio)
+python3 ubuntunux_asset_manager/tools/audio/sc_pipeline.py --self-test
+python3 ubuntunux_asset_manager/tools/audio/audit_audio.py --project-root .
 
 # 코드 기반 JSON Schema 덤프
 cargo run -p engine_cli -- dump-schemas
@@ -132,7 +119,7 @@ cargo run --release -p engine_cli -- studio --project-root .. --out-html /tmp/st
 cargo run --release -p game_next -- verify-e2e --out-dir /tmp/game_next_e2e
 
 # 언어 중립(Rust/Haskell/Zig 공용) forge_cli · .spv/.reflect.json · 골든 픽스처 교차 검증
-cargo run --release -p forge_cli -- verify-golden --spec-dir spec
+cargo run --release --manifest-path ubuntunux_asset_manager/Cargo.toml -p forge_cli -- verify-golden --spec-dir ubuntunux_asset_manager/spec
 python3 spec/verify_cross_lang.py --spec-dir spec
 cargo run --release -p forge_cli -- cook-shd --suite-dir shaders --out-dir /tmp/cooked_shaders
 

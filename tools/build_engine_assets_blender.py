@@ -11,7 +11,8 @@ from pathlib import Path
 import sys
 
 ENGINE_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ENGINE_ROOT))
+ASSET_MANAGER_ROOT = ENGINE_ROOT / "ubuntunux_asset_manager"
+sys.path.insert(0, str(ASSET_MANAGER_ROOT))
 
 import bpy  # type: ignore
 from blender_addon_v2.asset_layer import LayerExportContext

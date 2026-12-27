@@ -31,7 +31,8 @@ pub fn run_capture_filmstrip(
     tile_height: u32,
 ) -> Result<()> {
     let aov = parse_aov(aov_raw)?;
-    let shaders_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+    let shaders_dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ubuntunux_asset_manager/shaders");
     let (vs, fs) = compile_default_static_pbr(&shaders_dir)?;
     let shaders = ShaderBinaryPair {
         vertex_spirv: vs.spirv_words,

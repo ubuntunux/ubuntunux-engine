@@ -72,12 +72,15 @@ pub fn run_phase3_bench(
 ) -> Result<()> {
     fs::create_dir_all(&out_dir)?;
     let shaders_root = shaders_dir.unwrap_or_else(|| {
-        let local = PathBuf::from("shaders");
-        if local.is_dir() {
-            local
-        } else {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders")
+        for cand in [
+            PathBuf::from("ubuntunux_asset_manager/shaders"),
+            PathBuf::from("ubuntunux-engine/ubuntunux_asset_manager/shaders"),
+        ] {
+            if cand.is_dir() {
+                return cand;
+            }
         }
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ubuntunux_asset_manager/shaders")
     });
 
     // 1. Compile full 13-module Phase 3 dual-frontend shader suite + Look-Dev compute shader.

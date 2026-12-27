@@ -189,17 +189,13 @@ ubuntunux-engine/
 │       ├── engine_cli          # [Phase 6+ 구현 완료] dump-schemas / headless-sim / inspect-fixtures / asset-db / asset-layers / cook-tex / cook-audio / cook-shd / mcp-asset(8도구) / atlas / capture-filmstrip / check-shaders / offscreen-shot / sim-balance / npc-soak / replay-debug / phase3-bench / ingest-raw / livelink-test / phase5-verify / studio
 │       └── game_next           # [Phase 6 구현 완료] "Hearth & Ruin Frontier" 차기작 버티컬 슬라이스(domain: 경제/제작/UtilityBrain/StoryletDirector/병렬 밸런스 + app: 250fps RuntimeApp + verify-e2e)
 │
-├── asset_layer.json            # [ADR-012] 엔진 기본 에셋 레이어 매니페스트 (`ubuntunux-engine`, `assets`/`shaders` 마운트)
+├── asset_layer.json            # [ADR-012] 엔진 기본 에셋 레이어 매니페스트 (`ubuntunux-engine`, `assets` / `shaders -> ubuntunux_asset_manager/shaders`)
 ├── assets/                     # [ADR-012] 엔진 기본 런타임 에셋 (`assets/<domain>/engine/...`, 9개 파일)
 ├── assets_src/                 # [ADR-012] 엔진 레이어 저작 소스 안내 및 `.blend` 보관 규칙
-├── shaders/                    # [Phase 3 구현 완료] slang/(common/camera.slang, passes/{static_pbr,skinned_pbr,landscape_cdlod,sprite_2d}.slang) & glsl/(postfx/{tonemap_luma,lookdev_postfx}.comp, culling/hiz_cull.comp, volumetrics/froxel_fog.comp, ocean/fft_ocean.comp)
-├── spec/                       # [크로스-언어 계약 완료] ASSET_FORMAT_SPEC.md, schemas/(27종), golden_fixtures/(33KB), verify_cross_lang.py(Python stdlib 독립 검증기)
-├── tools/
-│   ├── audio/                         # [ADR-013] 폐루프 프로시저럴 오디오 파이프라인 (dsp_core, sc_pipeline, audit_audio, templates/_template_nrt.scd, tests/)
-│   ├── build_engine_assets_blender.py # [ADR-012] `LayerExportContext` 기반 엔진 기본 에셋 무인 빌더
-│   └── visualize_data.py              # [Phase 1~2 구현 완료] 비-Blender 텍스트 데이터/오디오/에셋 그래프 웹 브라우저 Data Atlas 생성·서버
-├── blender_addon_v2/           # [Phase 4+ 구현 완료] 5종 익스포터 + asset_layer.py(소유 레이어 격리) + ingest_raw(.blend 저장) + preview_turnaround.py(순수 Python 4방향 시트) + Live-Link
-└── studio_web/                 # [Phase 6 구현 완료] WebSocket 양방향 실시간 튜닝 슬라이더·커브 에디터·A/B 프리셋 보드·밸런스/성능/Data Atlas 통합 UI
+├── ubuntunux_asset_manager/    # [다중 엔진 공용 서브모듈] core_{ids,math,schema}, engine_pipeline, forge_cli, spec/(27종), shaders/, blender_addon_v2/, studio_web/, tools/audio/(ADR-013), visualize_data.py, cleanup_tmp_runs.py
+└── tools/
+    ├── build_engine_assets_blender.py # [ADR-012] `LayerExportContext` 기반 엔진 기본 에셋 무인 빌더
+    └── verify_engine.py               # 엔진 단독 검증 러너 (`run_test.sh` 진입점)
 ```
 
 > **공동 개발 실전 검증 호스트 (`GoldenHammer`):** `ubuntunux-engine`은 범용 9-크레이트 토폴로지를 유지하며, 현재는 상위 저장소 `GoldenHammer`(서브모듈 마운트)가 `game_next`의 선행 Living Testbed 역할을 수행합니다. `GoldenHammer`의 **노드 기반 전략 캠페인(동시 점령 · 경로 의존적 전선 변화 · 보상 성장 vs 중요 인물 생존) + `60 Hz` 결정론적 3D 액션 전투** 루프를 통해 `Data Atlas` DAG(Phase 1), `SimWorld`/`OffMapSimState`/`sim-balance`(Phase 2), 65-bone 동적 무기 소켓(Phase 3~4), `ui_core` 캠페인 지도/HUD(Phase 5~6)를 순차 검증합니다.

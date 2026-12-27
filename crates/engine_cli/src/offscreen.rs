@@ -44,9 +44,9 @@ pub fn resolve_shaders_dir(override_dir: Option<PathBuf>) -> Result<PathBuf> {
         );
     }
     let candidates = [
-        PathBuf::from("shaders"),
-        PathBuf::from("ubuntunux-engine/shaders"),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders"),
+        PathBuf::from("ubuntunux_asset_manager/shaders"),
+        PathBuf::from("ubuntunux-engine/ubuntunux_asset_manager/shaders"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ubuntunux_asset_manager/shaders"),
     ];
     for c in candidates {
         if c.join("slang/passes/static_pbr.slang").is_file() {

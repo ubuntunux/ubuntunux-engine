@@ -26,12 +26,18 @@ fn blender_bin() -> PathBuf {
 }
 
 fn addon_parent_dir() -> PathBuf {
-    let local = PathBuf::from("ubuntunux-engine");
-    if local.join("blender_addon_v2").is_dir() {
-        return local.canonicalize().unwrap_or(local);
+    let candidates = [
+        PathBuf::from("ubuntunux-engine/ubuntunux_asset_manager"),
+        PathBuf::from("ubuntunux_asset_manager"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ubuntunux_asset_manager"),
+    ];
+    for cand in candidates {
+        if cand.join("blender_addon_v2").is_dir() {
+            return cand.canonicalize().unwrap_or(cand);
+        }
     }
-    let manifest_parent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    manifest_parent.canonicalize().unwrap_or(manifest_parent)
+    let fallback = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ubuntunux_asset_manager");
+    fallback.canonicalize().unwrap_or(fallback)
 }
 
 fn make_draw(

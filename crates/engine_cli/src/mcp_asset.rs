@@ -339,7 +339,10 @@ fn dispatch_tool(name: &str, args: &Value) -> Result<Value> {
                 .get("shaders_dir")
                 .and_then(Value::as_str)
                 .map(PathBuf::from)
-                .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders"));
+                .unwrap_or_else(|| {
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../ubuntunux_asset_manager/shaders")
+                });
             let report = verify_dual_frontend_shaders(&dir)?;
             Ok(serde_json::to_value(report)?)
         }

@@ -263,3 +263,14 @@ flowchart LR
   - `spec/schemas/` Additive-Only 확인(`HybridAudioBankSpec.schema.json`만 `params`/`category` 추가) · `forge_cli verify-golden` & `spec/verify_cross_lang.py` 통과
   - 호스트(`GoldenHammer`) 실전 검증: `boss_roar_quake`(`creature`: `-16.21 LUFS`, `-0.90 dB peak`, `6.43 dB` spike), `hammer_impact`(`sfx`: 더미 `hammer_transient.wav`를 `hammer_transient.scd`로 교체 후 `-15.73 LUFS`, `-1.12 dB peak`, `10.81 dB` spike) 모두 `audit_audio.py` **PASS**, `GoldenHammer` `./run_test.sh --profile full --static --build` **`30/30` 통과**(`28.3s`)
   - 배포 패키징 검증(`GoldenHammer/deploy.py`): Linux + Windows(`x86_64-pc-windows-gnu`, `+crt-static`) 동시 빌드 성공, `dist/GoldenHammer.zip` **`13.71 MB` (`14,376,640 B`, `77`파일)**, 압축 해제 후 `./gh_app --mode headless --max-frames 30` **`shader_source: "precompiled_spirv"`, `validation_errors: 0`**, `wine gh_app.exe --help` **PASS**
+
+---
+
+### Post-Phase 6: `ubuntunux_asset_manager` 공용 서브모듈 분리 및 다중 엔진 연동 *(완료)*
+
+- **목표:** 언어·런타임 무관 공용 도구/계약(`core_ids`, `core_math`, `core_schema`, `engine_pipeline`, `forge_cli`, `spec/`, `shaders/`, `blender_addon_v2/`, `studio_web/`, `tools/audio/`, `visualize_data.py`, `cleanup_tmp_runs.py`)을 독립 저장소 [`ubuntunux_asset_manager`](https://github.com/ubuntunux/ubuntunux_asset_manager) (`c119df9`)로 추출하고, `ubuntunux-engine`·`ubuntunux-engine-hs`·`dino-lancer-v`에 서브모듈로 마운트합니다.
+- **완료 검증 결과:**
+  - `ubuntunux_asset_manager`: `./run_test.sh --profile full --static --build` **`7/7` 통과**, `cargo tree -p forge_cli` 런타임/렌더러 의존성 **0건**, `sc_pipeline.py bank` `forge_cli` 자동 탐색 스모크 테스트 **PASS**
+  - `ubuntunux-engine`: 중복 디렉터리 제거 및 `Cargo.toml`/`asset_layer.json`/CLI/러너 경로 전환 완료, `./run_test.sh --profile full --static --build` **`16/16` 통과 (`58.0 s`)**
+  - `GoldenHammer`: `./run_test.sh --profile full --static --build` **`31/31` 통과 (`40.6 s`)**, `python3 deploy.py --platforms auto` **`18.33 s`** (Linux+Windows, `dist/GoldenHammer.zip` **`13.71 MB` / `14,375,664 B`**, `precompiled_spirv`, VVL `0/0`, `wine` **PASS**)
+  - `ubuntunux-engine-hs` & `dino-lancer-v`: 서브모듈 + `asset_layer.json` 배치 완료, `load_layer_stack` / `LayerExportContext` / `audit_audio.py` / `blender_addon_unittest`(`4/4`) / `engine_cli asset-layers --strict` 모두 **PASS**

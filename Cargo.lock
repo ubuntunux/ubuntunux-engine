@@ -550,7 +550,6 @@ dependencies = [
  "blake3",
  "schemars",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -561,7 +560,6 @@ dependencies = [
  "nalgebra-glm",
  "schemars",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1062,21 +1060,6 @@ name = "foreign-types-shared"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
-
-[[package]]
-name = "forge_cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "clap",
- "core_ids",
- "core_schema",
- "engine_pipeline",
- "schemars",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "futures-core"

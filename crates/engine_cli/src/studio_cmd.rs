@@ -13,12 +13,20 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub fn studio_template_html() -> Result<String> {
-    let local = PathBuf::from("ubuntunux-engine/studio_web/index.html");
-    let path = if local.is_file() {
-        local
-    } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../studio_web/index.html")
-    };
+    let mut path = None;
+    for cand in [
+        PathBuf::from("ubuntunux-engine/ubuntunux_asset_manager/studio_web/index.html"),
+        PathBuf::from("ubuntunux_asset_manager/studio_web/index.html"),
+    ] {
+        if cand.is_file() {
+            path = Some(cand);
+            break;
+        }
+    }
+    let path = path.unwrap_or_else(|| {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ubuntunux_asset_manager/studio_web/index.html")
+    });
     fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))
 }
 

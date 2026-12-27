@@ -105,12 +105,19 @@ pub fn run_phase5_verify(assets_root: PathBuf, out_dir: PathBuf) -> Result<()> {
 
     // 3. 2-Frame Ring multithreaded Sim <-> Render + HotReloadBridge + PlaytestWatchdog
     let shaders_root = {
-        let local = PathBuf::from("ubuntunux-engine/shaders");
-        if local.is_dir() {
-            local
-        } else {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders")
+        let mut found = None;
+        for cand in [
+            PathBuf::from("ubuntunux-engine/ubuntunux_asset_manager/shaders"),
+            PathBuf::from("ubuntunux_asset_manager/shaders"),
+        ] {
+            if cand.is_dir() {
+                found = Some(cand);
+                break;
+            }
         }
+        found.unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ubuntunux_asset_manager/shaders")
+        })
     };
     let (vs, fs_shd) = compile_default_static_pbr(&shaders_root)?;
     let postfx_cs = compile_lookdev_postfx(&shaders_root)?;

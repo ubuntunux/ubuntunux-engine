@@ -1,17 +1,15 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/core_ids",
-    "crates/core_math",
-    "crates/core_schema",
     "crates/sim_world",
     "crates/sim_kits",
-    "crates/engine_pipeline",
     "crates/engine_render",
     "crates/engine_runtime",
     "crates/engine_cli",
-    "crates/forge_cli",
     "crates/game_next",
+]
+exclude = [
+    "ubuntunux_asset_manager",
 ]
 
 [workspace.package]
@@ -65,11 +63,11 @@ webpki-roots = "1.0"
 winit = { version = "0.30", features = ["rwh_06"] }
 zstd = { version = "0.14", default-features = false }
 
-core_ids = { path = "crates/core_ids" }
-core_math = { path = "crates/core_math" }
-core_schema = { path = "crates/core_schema" }
+core_ids = { path = "ubuntunux_asset_manager/crates/core_ids" }
+core_math = { path = "ubuntunux_asset_manager/crates/core_math" }
+core_schema = { path = "ubuntunux_asset_manager/crates/core_schema" }
 sim_world = { path = "crates/sim_world" }
 sim_kits = { path = "crates/sim_kits" }
-engine_pipeline = { path = "crates/engine_pipeline" }
+engine_pipeline = { path = "ubuntunux_asset_manager/crates/engine_pipeline" }
 engine_render = { path = "crates/engine_render" }
 engine_runtime = { path = "crates/engine_runtime" }

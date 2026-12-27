@@ -9,7 +9,7 @@
     },
     {
       "prefix": "shaders",
-      "dir": "shaders"
+      "dir": "ubuntunux_asset_manager/shaders"
     }
   ],
   "source_dir": "assets_src",

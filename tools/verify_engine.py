@@ -14,10 +14,12 @@ from typing import Dict, List, Optional, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ENGINE_ROOT = SCRIPT_DIR.parent
+ASSET_MANAGER_ROOT = ENGINE_ROOT / "ubuntunux_asset_manager"
 DEFAULT_TMP_ROOT = ENGINE_ROOT / "tmp"
 
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
+ASSET_MANAGER_TOOLS = ASSET_MANAGER_ROOT / "tools"
+if str(ASSET_MANAGER_TOOLS) not in sys.path:
+    sys.path.insert(0, str(ASSET_MANAGER_TOOLS))
 
 import cleanup_tmp_runs as retention  # noqa: E402
 
@@ -92,7 +94,7 @@ def build_steps(
     steps: List[Tuple[str, List[str], Path, Optional[Path]]] = []
     engine_cli = ENGINE_ROOT / "target" / "release" / "engine_cli"
     game_next = ENGINE_ROOT / "target" / "release" / "game_next"
-    forge_cli = ENGINE_ROOT / "target" / "release" / "forge_cli"
+    forge_cli = ASSET_MANAGER_ROOT / "target" / "release" / "forge_cli"
     assets_root = detect_assets_root()
 
     if include_static:
@@ -109,12 +111,20 @@ def build_steps(
             ]
         )
 
-    need_build = force_build or not (
-        engine_cli.is_file() and game_next.is_file() and forge_cli.is_file()
-    )
-    if need_build:
+    need_engine_build = force_build or not (engine_cli.is_file() and game_next.is_file())
+    need_forge_build = force_build or not forge_cli.is_file()
+    if need_engine_build:
         steps.append(
             ("engine_build_release", ["cargo", "build", "--release", "--workspace"], ENGINE_ROOT, None)
+        )
+    if need_forge_build:
+        steps.append(
+            (
+                "forge_build_release",
+                ["cargo", "build", "--release", "-p", "forge_cli"],
+                ASSET_MANAGER_ROOT,
+                None,
+            )
         )
 
     steps.extend(
@@ -145,7 +155,7 @@ def build_steps(
                     "-t",
                     ".",
                 ],
-                ENGINE_ROOT,
+                ASSET_MANAGER_ROOT,
                 None,
             ),
             (
@@ -160,12 +170,17 @@ def build_steps(
                     "-t",
                     "tools/audio",
                 ],
-                ENGINE_ROOT,
+                ASSET_MANAGER_ROOT,
                 None,
             ),
             (
                 "check_shaders",
-                [str(engine_cli), "check-shaders", "--shaders-dir", str(ENGINE_ROOT / "shaders")],
+                [
+                    str(engine_cli),
+                    "check-shaders",
+                    "--shaders-dir",
+                    str(ASSET_MANAGER_ROOT / "shaders"),
+                ],
                 ENGINE_ROOT,
                 run_dir / "check_shaders.json",
             ),
@@ -178,18 +193,18 @@ def build_steps(
             (
                 "forge_verify_golden",
                 [str(forge_cli), "verify-golden", "--spec-dir", "spec"],
-                ENGINE_ROOT,
+                ASSET_MANAGER_ROOT,
                 run_dir / "forge_golden.json",
             ),
             (
                 "verify_cross_lang",
                 [
                     sys.executable,
-                    str(ENGINE_ROOT / "spec" / "verify_cross_lang.py"),
+                    str(ASSET_MANAGER_ROOT / "spec" / "verify_cross_lang.py"),
                     "--spec-dir",
                     "spec",
                 ],
-                ENGINE_ROOT,
+                ASSET_MANAGER_ROOT,
                 run_dir / "cross_lang.json",
             ),
         ]
@@ -229,10 +244,10 @@ def build_steps(
                     "sc_pipeline_self_test",
                     [
                         sys.executable,
-                        str(ENGINE_ROOT / "tools" / "audio" / "sc_pipeline.py"),
+                        str(ASSET_MANAGER_ROOT / "tools" / "audio" / "sc_pipeline.py"),
                         "--self-test",
                     ],
-                    ENGINE_ROOT,
+                    ASSET_MANAGER_ROOT,
                     None,
                 ),
                 (

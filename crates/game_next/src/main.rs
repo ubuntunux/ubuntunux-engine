@@ -61,21 +61,27 @@ enum Sub {
 }
 
 fn find_shaders_root() -> PathBuf {
-    let local = PathBuf::from("ubuntunux-engine/shaders");
-    if local.is_dir() {
-        local
-    } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders")
+    for cand in [
+        PathBuf::from("ubuntunux-engine/ubuntunux_asset_manager/shaders"),
+        PathBuf::from("ubuntunux_asset_manager/shaders"),
+    ] {
+        if cand.is_dir() {
+            return cand;
+        }
     }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ubuntunux_asset_manager/shaders")
 }
 
 fn find_engine_root() -> PathBuf {
-    let local = PathBuf::from("ubuntunux-engine");
-    if local.join("studio_web/index.html").is_file() {
-        local
-    } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    for cand in [
+        PathBuf::from("ubuntunux-engine/ubuntunux_asset_manager"),
+        PathBuf::from("ubuntunux_asset_manager"),
+    ] {
+        if cand.join("studio_web/index.html").is_file() {
+            return cand;
+        }
     }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ubuntunux_asset_manager")
 }
 
 fn tuning_from_preset(preset: &engine_runtime::StudioPreset) -> TuningStore {

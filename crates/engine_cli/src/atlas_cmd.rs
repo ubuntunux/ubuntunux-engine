@@ -152,7 +152,8 @@ pub fn run_atlas(
     }
     fs::write(&bundle_path, serde_json::to_vec_pretty(&bundle)?)?;
 
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/visualize_data.py");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ubuntunux_asset_manager/tools/visualize_data.py");
     let mut cmd = Command::new("python3");
     cmd.arg(&script)
         .arg("--bundle")
