@@ -15,6 +15,7 @@ core_ids.workspace = true
 core_math.workspace = true
 core_schema.workspace = true
 hecs.workspace = true
+rayon.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

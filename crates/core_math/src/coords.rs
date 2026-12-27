@@ -287,3 +287,9 @@ pub fn halton_2d(sample_idx: u32) -> Vector2<f32> {
     let idx = sample_idx + 1;
     Vector2::new(radical_inverse_base2(idx), radical_inverse(3, idx))
 }
+
+/// Centered sub-pixel Halton (2, 3) jitter in `[-0.5, 0.5]` for TAA / upscaler inputs.
+pub fn halton_2_3(frame_index: u32) -> [f32; 2] {
+    let h = halton_2d(frame_index % 16);
+    [h.x - 0.5, h.y - 0.5]
+}

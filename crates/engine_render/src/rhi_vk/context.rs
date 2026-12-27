@@ -58,6 +58,10 @@ pub struct VkContext {
     pub timestamp_period_ns: f64,
     pub timestamp_valid_bits: u32,
     pub graphics_queue_family: u32,
+    pub transfer_queue_family: u32,
+    pub has_dedicated_transfer_queue: bool,
+    pub bindless_supported: bool,
+    pub ray_query_supported: bool,
     pub device: ash::Device,
     pub graphics_queue: vk::Queue,
     pub command_pool: vk::CommandPool,
@@ -167,10 +171,47 @@ impl VkContext {
         let mem_properties =
             unsafe { instance.get_physical_device_memory_properties(physical_device) };
 
+        // Probe dedicated transfer queue family (`TRANSFER` without `GRAPHICS`).
+        // SAFETY: Valid physical device queue family query.
+        let qf_props =
+            unsafe { instance.get_physical_device_queue_family_properties(physical_device) };
+        let dedicated_transfer = qf_props.iter().enumerate().find_map(|(idx, q)| {
+            (q.queue_flags.contains(vk::QueueFlags::TRANSFER)
+                && !q.queue_flags.contains(vk::QueueFlags::GRAPHICS))
+            .then_some(idx as u32)
+        });
+        let has_dedicated_transfer_queue = dedicated_transfer.is_some();
+        let transfer_queue_family = dedicated_transfer.unwrap_or(graphics_queue_family);
+
         let queue_priorities = [1.0_f32];
         let queue_infos = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(graphics_queue_family)
             .queue_priorities(&queue_priorities)];
+
+        // Vulkan 1.2 optional descriptor indexing (Bindless textures).
+        let mut supported12 = vk::PhysicalDeviceVulkan12Features::default();
+        let mut supported_features2 =
+            vk::PhysicalDeviceFeatures2::default().push_next(&mut supported12);
+        // SAFETY: Valid physical device and properly chained feature query structs.
+        unsafe {
+            instance.get_physical_device_features2(physical_device, &mut supported_features2)
+        };
+        let bindless_supported = supported12.descriptor_binding_partially_bound == vk::TRUE
+            && supported12.descriptor_binding_sampled_image_update_after_bind == vk::TRUE
+            && supported12.runtime_descriptor_array == vk::TRUE;
+        let mut features12 = vk::PhysicalDeviceVulkan12Features::default()
+            .descriptor_binding_partially_bound(bindless_supported)
+            .descriptor_binding_sampled_image_update_after_bind(bindless_supported)
+            .runtime_descriptor_array(bindless_supported);
+
+        // Probe optional `VK_KHR_ray_query` extension without requiring it.
+        // SAFETY: Valid physical device extension enumeration.
+        let ext_props = unsafe { instance.enumerate_device_extension_properties(physical_device) }
+            .unwrap_or_default();
+        let ray_query_supported = ext_props.iter().any(|ext| {
+            // SAFETY: Vulkan returns NUL-terminated fixed-size extension name buffer.
+            (unsafe { CStr::from_ptr(ext.extension_name.as_ptr()) }) == ash::khr::ray_query::NAME
+        });
 
         // Vulkan 1.3 core features: DynamicRendering + Synchronization2 (no KHR extensions needed).
         let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
@@ -190,6 +231,7 @@ impl VkContext {
             .queue_create_infos(&queue_infos)
             .enabled_extension_names(&device_exts)
             .enabled_features(&features)
+            .push_next(&mut features12)
             .push_next(&mut features13);
 
         // SAFETY: Valid physical device, verified features/extensions, live pointers.
@@ -218,6 +260,10 @@ impl VkContext {
             timestamp_period_ns,
             timestamp_valid_bits,
             graphics_queue_family,
+            transfer_queue_family,
+            has_dedicated_transfer_queue,
+            bindless_supported,
+            ray_query_supported,
             device,
             graphics_queue,
             command_pool,

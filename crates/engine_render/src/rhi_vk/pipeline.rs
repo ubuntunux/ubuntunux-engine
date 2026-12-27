@@ -280,7 +280,7 @@ impl StaticPbrPipeline {
 }
 
 #[allow(unsafe_code)]
-fn create_shader_module(
+pub(crate) fn create_shader_module(
     device: &ash::Device,
     words: &[u32],
 ) -> Result<vk::ShaderModule, RenderError> {

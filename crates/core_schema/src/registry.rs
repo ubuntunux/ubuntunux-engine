@@ -1,6 +1,13 @@
 use crate::command::{CommandReceipt, EngineCommand};
+use crate::cooking::{
+    AudioCookReport, HotReloadEvent, HybridAudioBankSpec, OrmPackSpec, TemporalFilmstripReport,
+    TextureCookReport,
+};
 use crate::diagnostic::Diagnostic;
-use crate::frame_packet::RenderFramePacket;
+use crate::frame_packet::{LookDevPostFxSettings, RenderFramePacket, Sprite2dDrawCmd, TileChunk2d};
+use crate::manifest::{
+    AssetManifest, DataOnlyLimits, ImpactDryRunReport, ManifestRollbackRecord, SignedAssetManifest,
+};
 use crate::query::{EngineQuery, QueryResponse};
 use crate::telemetry::{FlightRecorderEntry, OffscreenRenderTelemetry, ScreenSpaceEntityBbox};
 use crate::tuning::TuningParamDescriptor;
@@ -18,11 +25,50 @@ pub fn dump_all_schemas() -> BTreeMap<String, serde_json::Value> {
         map.insert(name.to_owned(), value);
     };
 
+    insert(&mut schemas, "AssetManifest", schema_for!(AssetManifest));
+    insert(
+        &mut schemas,
+        "AudioCookReport",
+        schema_for!(AudioCookReport),
+    );
     insert(&mut schemas, "EngineCommand", schema_for!(EngineCommand));
     insert(&mut schemas, "CommandReceipt", schema_for!(CommandReceipt));
+    insert(&mut schemas, "DataOnlyLimits", schema_for!(DataOnlyLimits));
     insert(&mut schemas, "EngineQuery", schema_for!(EngineQuery));
     insert(&mut schemas, "QueryResponse", schema_for!(QueryResponse));
     insert(&mut schemas, "Diagnostic", schema_for!(Diagnostic));
+    insert(&mut schemas, "HotReloadEvent", schema_for!(HotReloadEvent));
+    insert(
+        &mut schemas,
+        "HybridAudioBankSpec",
+        schema_for!(HybridAudioBankSpec),
+    );
+    insert(
+        &mut schemas,
+        "ImpactDryRunReport",
+        schema_for!(ImpactDryRunReport),
+    );
+    insert(
+        &mut schemas,
+        "ManifestRollbackRecord",
+        schema_for!(ManifestRollbackRecord),
+    );
+    insert(&mut schemas, "OrmPackSpec", schema_for!(OrmPackSpec));
+    insert(
+        &mut schemas,
+        "SignedAssetManifest",
+        schema_for!(SignedAssetManifest),
+    );
+    insert(
+        &mut schemas,
+        "TemporalFilmstripReport",
+        schema_for!(TemporalFilmstripReport),
+    );
+    insert(
+        &mut schemas,
+        "TextureCookReport",
+        schema_for!(TextureCookReport),
+    );
     insert(
         &mut schemas,
         "TuningParamDescriptor",
@@ -48,5 +94,16 @@ pub fn dump_all_schemas() -> BTreeMap<String, serde_json::Value> {
         "FlightRecorderEntry",
         schema_for!(FlightRecorderEntry),
     );
+    insert(
+        &mut schemas,
+        "LookDevPostFxSettings",
+        schema_for!(LookDevPostFxSettings),
+    );
+    insert(
+        &mut schemas,
+        "Sprite2dDrawCmd",
+        schema_for!(Sprite2dDrawCmd),
+    );
+    insert(&mut schemas, "TileChunk2d", schema_for!(TileChunk2d));
     schemas
 }

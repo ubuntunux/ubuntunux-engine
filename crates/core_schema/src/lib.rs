@@ -3,8 +3,10 @@
 
 mod asset_io;
 mod command;
+mod cooking;
 mod diagnostic;
 mod frame_packet;
+mod manifest;
 mod query;
 mod registry;
 mod telemetry;
@@ -12,9 +14,19 @@ mod tuning;
 
 pub use asset_io::{AssetIoError, InMemoryAssetIo, VirtualAssetIo, normalize_logical_path};
 pub use command::{CommandReceipt, EngineCommand};
+pub use cooking::{
+    AovDebugMode, AudioCookReport, AudioLayerKind, AudioLayerSpec, AudioTelemetryReport,
+    FilmstripTileMeta, HotReloadEvent, HybridAudioBankSpec, OrmPackSpec, PbrAuditReport,
+    TemporalFilmstripReport, TextureCookFormat, TextureCookReport, TextureUsage,
+};
 pub use diagnostic::{Diagnostic, Severity};
 pub use frame_packet::{
-    CameraState, DebugPrimitive, DrawItem, EnvironmentFrameState, RenderFramePacket, UiDrawCmd,
+    CameraState, DebugPrimitive, DrawItem, EnvironmentFrameState, LookDevPostFxSettings,
+    RenderFramePacket, Sprite2dDrawCmd, TileChunk2d, UiDrawCmd,
+};
+pub use manifest::{
+    AssetKind, AssetManifest, AssetManifestEntry, AssetMetrics, BrokenReference, CacheCompression,
+    CasChunkSpec, DataOnlyLimits, ImpactDryRunReport, ManifestRollbackRecord, SignedAssetManifest,
 };
 pub use query::{EngineQuery, EntitySnapshotDto, QueryResponse, WorldSummaryData};
 pub use registry::dump_all_schemas;
@@ -34,15 +46,29 @@ mod tests {
     fn dump_all_schemas_produces_valid_json_schema_objects() {
         let schemas = dump_all_schemas();
         let expected = [
+            "AssetManifest",
+            "AudioCookReport",
             "CommandReceipt",
+            "DataOnlyLimits",
             "Diagnostic",
             "EngineCommand",
             "EngineQuery",
             "FlightRecorderEntry",
+            "HotReloadEvent",
+            "HybridAudioBankSpec",
+            "ImpactDryRunReport",
+            "LookDevPostFxSettings",
+            "ManifestRollbackRecord",
             "OffscreenRenderTelemetry",
+            "OrmPackSpec",
             "QueryResponse",
             "RenderFramePacket",
             "ScreenSpaceEntityBbox",
+            "SignedAssetManifest",
+            "Sprite2dDrawCmd",
+            "TemporalFilmstripReport",
+            "TextureCookReport",
+            "TileChunk2d",
             "TuningParamDescriptor",
         ];
         for key in expected {
@@ -110,6 +136,10 @@ mod tests {
                 aabb: Aabb::UNIT,
                 color_rgba: [1.0, 0.0, 0.0, 1.0],
             }],
+            sprites_2d: vec![],
+            tile_chunks_2d: vec![],
+            lookdev: LookDevPostFxSettings::default(),
+            halton_jitter_px: [0.0, 0.0],
         };
         let p_json = serde_json::to_string(&packet).unwrap();
         let p_decoded: RenderFramePacket = serde_json::from_str(&p_json).unwrap();
@@ -137,5 +167,20 @@ mod tests {
         assert!(io.exists("./meshes\\test.bin"));
         assert!(!io.exists("meshes/missing.bin"));
         assert_eq!(io.read_bytes("meshes/test.bin").unwrap(), vec![1, 2, 3, 4]);
+
+        let limits = DataOnlyLimits::default();
+        assert!(limits.validate_path("models/hero.gltf").is_ok());
+        assert!(matches!(
+            limits.validate_path("scripts/payload.so"),
+            Err(AssetIoError::ForbiddenExtension { .. })
+        ));
+        assert!(matches!(
+            limits.validate_path("bin/tool.exe"),
+            Err(AssetIoError::ForbiddenExtension { .. })
+        ));
+        assert!(matches!(
+            limits.validate_size("big.dds", limits.max_asset_bytes + 1),
+            Err(AssetIoError::SizeLimitExceeded { .. })
+        ));
     }
 }

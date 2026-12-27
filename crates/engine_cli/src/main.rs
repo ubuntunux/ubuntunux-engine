@@ -1,8 +1,20 @@
+mod asset_db_cmd;
+mod atlas_cmd;
+mod cli;
+mod cook_cmd;
+mod filmstrip_cmd;
 mod fixtures;
+mod ingest_cmd;
+mod mcp_asset;
 mod offscreen;
+mod phase2_cmd;
+mod phase3_cmd;
+mod phase5_cmd;
+mod studio_cmd;
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::Parser;
+use cli::{Cli, Command};
 use core_ids::AssetGuid;
 use core_math::{Aabb, Transform, Vec3};
 use core_schema::{EngineCommand, RenderFramePacket, dump_all_schemas};
@@ -10,82 +22,6 @@ use serde::Serialize;
 use sim_world::{LinearVelocity, RenderMeshBinding, SimConfig, SimWorld};
 use std::fs;
 use std::path::PathBuf;
-
-#[derive(Debug, Parser)]
-#[command(
-    name = "engine_cli",
-    about = "ubuntunux-engine unified CLI for schema dumps, deterministic headless simulation, and fixture inspection"
-)]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
-}
-
-#[derive(Debug, Subcommand)]
-enum Command {
-    /// Dump JSON Schemas derived from `core_schema` protocol types.
-    DumpSchemas {
-        /// Optional output directory; if omitted, prints full schema map JSON to stdout.
-        #[arg(long)]
-        out_dir: Option<PathBuf>,
-        /// Pretty-print JSON output.
-        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
-        pretty: bool,
-    },
-    /// Run a deterministic headless simulation and emit telemetry JSON.
-    HeadlessSim {
-        #[arg(long, default_value_t = 20_261_227)]
-        seed: u64,
-        #[arg(long, default_value_t = 50)]
-        actors: usize,
-        #[arg(long, default_value_t = 10_000)]
-        ticks: u32,
-        /// Optional JSON file containing an array of `EngineCommand` items to apply before stepping.
-        #[arg(long)]
-        commands_file: Option<PathBuf>,
-        /// Verify twin-run determinism, snapshot/restore rollback, and dry-run isolation.
-        #[arg(long)]
-        verify_determinism: bool,
-        /// Include the final interpolated `RenderFramePacket` in stdout JSON.
-        #[arg(long)]
-        dump_frame_packet: bool,
-    },
-    /// Perform a strictly read-only scan over an asset resources directory.
-    InspectFixtures {
-        #[arg(long, default_value = "/mnt/Workspace/StoneAge/resources")]
-        resources_dir: PathBuf,
-    },
-    /// Verify dual-frontend (Slang + GLSL) SPIR-V compilation and `spirq` reflection.
-    CheckShaders {
-        #[arg(long)]
-        shaders_dir: Option<PathBuf>,
-    },
-    /// Render a static glTF mesh + DDS texture offscreen with Vulkan 1.3 and emit PNG + telemetry.
-    OffscreenShot {
-        #[arg(long, default_value = "meshes/props/power_stone.gltf")]
-        mesh: String,
-        #[arg(long, default_value = "textures/props/power_stone_base.dds")]
-        texture: String,
-        #[arg(long, default_value = "/mnt/Workspace/StoneAge/resources")]
-        resources_dir: PathBuf,
-        #[arg(long)]
-        shaders_dir: Option<PathBuf>,
-        #[arg(long, default_value = "/tmp/engine_offscreen.png")]
-        out_png: PathBuf,
-        #[arg(long)]
-        out_telemetry: Option<PathBuf>,
-        #[arg(long)]
-        out_bboxes: Option<PathBuf>,
-        #[arg(long, default_value_t = 1280)]
-        width: u32,
-        #[arg(long, default_value_t = 720)]
-        height: u32,
-        #[arg(long, default_value_t = 10)]
-        ticks: u32,
-        #[arg(long)]
-        no_validation: bool,
-    },
-}
 
 #[derive(Debug, Serialize)]
 struct DumpSchemasManifest {
@@ -324,7 +260,157 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
+        Command::AssetDb { action } => asset_db_cmd::run_asset_db(action),
+        Command::CookTex {
+            source,
+            out_dds,
+            usage,
+            format,
+            srgb,
+            orm_pack,
+        } => cook_cmd::run_cook_tex(source, out_dds, &usage, &format, srgb, orm_pack),
+        Command::CookAudio { bank_spec, out_dir } => cook_cmd::run_cook_audio(bank_spec, out_dir),
+        Command::McpAsset {
+            call_tool,
+            args_json,
+        } => mcp_asset::run_mcp_asset(call_tool, args_json),
+        Command::Atlas {
+            project_root,
+            out_html,
+            bundle_json,
+            filmstrip_png,
+            filmstrip_json,
+            catalog_file,
+            sim_balance_json,
+            fun_proxy_json,
+            serve,
+            port,
+        } => atlas_cmd::run_atlas(
+            project_root,
+            out_html,
+            bundle_json,
+            filmstrip_png,
+            filmstrip_json,
+            catalog_file,
+            sim_balance_json,
+            fun_proxy_json,
+            serve,
+            port,
+        ),
+        Command::SimBalance {
+            runs,
+            seed,
+            out_json,
+        } => phase2_cmd::run_sim_balance(runs, seed, out_json),
+        Command::NpcSoak {
+            npcs,
+            ticks,
+            seed,
+            verify_determinism,
+        } => phase2_cmd::run_npc_soak(npcs, ticks, seed, verify_determinism),
+        Command::ReplayDebug {
+            start_tick,
+            end_tick,
+            inject_bug_tick,
+            out_json,
+        } => phase2_cmd::run_replay_debug(start_tick, end_tick, inject_bug_tick, out_json),
+        Command::CaptureFilmstrip {
+            out_png,
+            out_json,
+            aov,
+            tile_width,
+            tile_height,
+        } => filmstrip_cmd::run_capture_filmstrip(out_png, out_json, &aov, tile_width, tile_height),
         Command::CheckShaders { shaders_dir } => offscreen::run_check_shaders(shaders_dir),
+        Command::CookShd {
+            source,
+            suite_dir,
+            out_spv,
+            out_reflect,
+            out_dir,
+            stage,
+            entry_point,
+        } => {
+            if let Some(dir) = suite_dir {
+                let dst = out_dir.context("--out-dir is required with --suite-dir")?;
+                let arts = engine_pipeline::cook_shd::cook_shader_suite_to_dir(&dir, &dst)?;
+                println!("{}", serde_json::to_string_pretty(&arts)?);
+                Ok(())
+            } else {
+                let src = source.context("pass either --source or --suite-dir")?;
+                let spv = out_spv.context("--out-spv is required with --source")?;
+                let refl = out_reflect.context("--out-reflect is required with --source")?;
+                let st = match stage.as_deref() {
+                    Some("vertex") | Some("vert") => {
+                        Some(engine_pipeline::cook_shd::ShaderStage::Vertex)
+                    }
+                    Some("fragment") | Some("frag") => {
+                        Some(engine_pipeline::cook_shd::ShaderStage::Fragment)
+                    }
+                    Some("compute") | Some("comp") => {
+                        Some(engine_pipeline::cook_shd::ShaderStage::Compute)
+                    }
+                    Some(other) => anyhow::bail!("unsupported stage '{other}'"),
+                    None => None,
+                };
+                let art = engine_pipeline::cook_shd::cook_shader_to_disk(
+                    &src,
+                    st,
+                    entry_point.as_deref(),
+                    &[],
+                    &spv,
+                    &refl,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&art)?);
+                Ok(())
+            }
+        }
+        Command::Phase3Bench {
+            resources_dir,
+            shaders_dir,
+            width,
+            height,
+            out_dir,
+        } => phase3_cmd::run_phase3_bench(resources_dir, shaders_dir, width, height, out_dir),
+        Command::IngestRaw {
+            input,
+            out_gltf,
+            target_height_m,
+            max_triangles,
+            out_sheet_png,
+            out_json,
+            skip_blender,
+        } => ingest_cmd::run_ingest_raw(ingest_cmd::IngestRawArgs {
+            input,
+            out_gltf,
+            target_height_m,
+            max_triangles,
+            out_sheet_png,
+            out_json,
+            skip_blender,
+        }),
+        Command::LivelinkTest => ingest_cmd::run_livelink_test(),
+        Command::Phase5Verify {
+            assets_root,
+            out_dir,
+        } => phase5_cmd::run_phase5_verify(assets_root, out_dir),
+        Command::Studio {
+            project_root,
+            out_html,
+            balance_json,
+            perf_json,
+            serve,
+            port,
+            self_test,
+        } => studio_cmd::run_studio_cmd(
+            project_root,
+            out_html,
+            balance_json,
+            perf_json,
+            serve,
+            port,
+            self_test,
+        ),
         Command::OffscreenShot {
             mesh,
             texture,

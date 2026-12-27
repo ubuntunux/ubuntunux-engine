@@ -1,0 +1,188 @@
+{
+  "title": "Hearth & Ruin Frontier",
+  "version": "1.0.0",
+  "items": [
+    {
+      "id": "iron_pickaxe",
+      "name": "Iron Pickaxe",
+      "category": "tool",
+      "base_value": 18.0,
+      "stamina_delta": 0.0,
+      "combat_power": 5.0,
+      "warmth_rating": 0.1,
+      "asset_tag": "tool_pickaxe"
+    },
+    {
+      "id": "herb_poultice",
+      "name": "Herb Poultice",
+      "category": "consumable",
+      "base_value": 14.0,
+      "stamina_delta": 26.0,
+      "combat_power": 0.0,
+      "warmth_rating": 0.25,
+      "asset_tag": "consumable_herb"
+    },
+    {
+      "id": "sunstone_relic",
+      "name": "Sunstone Relic",
+      "category": "relic",
+      "base_value": 65.0,
+      "stamina_delta": 0.0,
+      "combat_power": 8.0,
+      "warmth_rating": 0.6,
+      "asset_tag": "relic_sunstone"
+    },
+    {
+      "id": "frontier_lantern",
+      "name": "Frontier Lantern",
+      "category": "tool",
+      "base_value": 24.0,
+      "stamina_delta": 6.0,
+      "combat_power": 2.0,
+      "warmth_rating": 0.85,
+      "asset_tag": "tool_lantern"
+    },
+    {
+      "id": "ember_blade",
+      "name": "Ember Blade",
+      "category": "weapon",
+      "base_value": 42.0,
+      "stamina_delta": 0.0,
+      "combat_power": 22.0,
+      "warmth_rating": 0.55,
+      "asset_tag": "weapon_ember_blade"
+    },
+    {
+      "id": "guild_rations",
+      "name": "Guild Rations",
+      "category": "consumable",
+      "base_value": 10.0,
+      "stamina_delta": 32.0,
+      "combat_power": 0.0,
+      "warmth_rating": 0.35,
+      "asset_tag": "consumable_rations"
+    }
+  ],
+  "recipes": [
+    {
+      "id": "craft_poultice",
+      "output_item_id": "herb_poultice",
+      "input_item_ids": ["guild_rations"],
+      "gold_cost": 6.0
+    },
+    {
+      "id": "forge_ember_blade",
+      "output_item_id": "ember_blade",
+      "input_item_ids": ["iron_pickaxe", "sunstone_relic"],
+      "gold_cost": 18.0
+    }
+  ],
+  "economy": {
+    "starting_gold": 60.0,
+    "min_price_mult": 0.65,
+    "max_price_mult": 2.25,
+    "scarcity_slope": 0.18,
+    "tax_rate": 0.08,
+    "target_relics": 3
+  },
+  "rules": {
+    "max_hp": 100.0,
+    "max_stamina": 100.0,
+    "fatigue_per_tick": 0.25,
+    "guardian_base_hp": 90.0,
+    "guardian_damage": 14.0,
+    "expedition_days": 10,
+    "ticks_per_day": 24
+  },
+  "utility_actions": [
+    {
+      "id": "gather_herbs",
+      "label": "Gather Herbs",
+      "base_capability": 0.85,
+      "base_goal_weight": 0.72,
+      "world_anchor": [-5.0, 0.0, 2.5]
+    },
+    {
+      "id": "delve_ruins",
+      "label": "Delve Ruins",
+      "base_capability": 0.78,
+      "base_goal_weight": 0.95,
+      "world_anchor": [4.5, 0.0, 4.0]
+    },
+    {
+      "id": "craft_gear",
+      "label": "Craft Gear",
+      "base_capability": 0.70,
+      "base_goal_weight": 0.68,
+      "world_anchor": [-1.5, 0.0, -1.5]
+    },
+    {
+      "id": "trade_market",
+      "label": "Trade Market",
+      "base_capability": 0.80,
+      "base_goal_weight": 0.76,
+      "world_anchor": [-3.5, 0.0, -1.8]
+    },
+    {
+      "id": "rest_hearth",
+      "label": "Rest at Hearth",
+      "base_capability": 0.95,
+      "base_goal_weight": 0.60,
+      "world_anchor": [0.0, 0.0, -2.5]
+    }
+  ],
+  "storylets": [
+    {
+      "id": "hearth_supper",
+      "title": "Warm Stew by the Hearth",
+      "tone": "everyday_warmth",
+      "gold_delta": 0.0,
+      "hp_delta": 10.0,
+      "morale_delta": 0.12
+    },
+    {
+      "id": "guild_tariff_dispute",
+      "title": "Guild Tariff Dispute",
+      "tone": "friction",
+      "gold_delta": -8.0,
+      "hp_delta": 0.0,
+      "morale_delta": -0.06
+    },
+    {
+      "id": "sunstone_discovery",
+      "title": "Buried Sunstone Chamber",
+      "tone": "milestone",
+      "gold_delta": 22.0,
+      "hp_delta": 6.0,
+      "morale_delta": 0.20
+    },
+    {
+      "id": "ruin_collapse_quake",
+      "title": "Aftershock in the Outer Ruin",
+      "tone": "crisis",
+      "gold_delta": -4.0,
+      "hp_delta": -14.0,
+      "morale_delta": -0.14
+    }
+  ],
+  "presets": [
+    {
+      "id": "preset_a_cozy_frontier",
+      "label": "Preset A · Cozy Frontier",
+      "description": "Gentler guardian damage, steady supplies, balanced expedition pacing.",
+      "economy_scarcity_slope": 0.14,
+      "combat_guardian_damage": 11.0,
+      "life_fatigue_rate": 0.20,
+      "ai_delve_ambition": 0.92
+    },
+    {
+      "id": "preset_b_harsh_expedition",
+      "label": "Preset B · Harsh Expedition",
+      "description": "Lethal ruin guardians, steep scarcity pricing, high fatigue pressure.",
+      "economy_scarcity_slope": 0.52,
+      "combat_guardian_damage": 24.0,
+      "life_fatigue_rate": 0.45,
+      "ai_delve_ambition": 1.35
+    }
+  ]
+}

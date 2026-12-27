@@ -14,7 +14,7 @@
 | 업스트림 저장소 | 감사 일자 | 기준선 커밋 SHA (로컬/원격 일치) | Rust 소스 규모 |
 | :--- | :---: | :--- | :---: |
 | `RustEngine3D` | `2026-12-27` | `aa6dab07` (`aa6dab07e6e883c62c1cee9deabe77c1bd4902ca`) | `67,047 LOC` |
-| `StoneAge` | `2026-12-27` | `3b7015cf` (`3b7015cfe64758ebcf11e838d39e18a4b85cfd19`) | `174,878 LOC` |
+| `StoneAge` | `2026-12-27` | `757dbecf` (`757dbecf82cf2fe7bb8d6f4a0ed5649a56432e58`) | `174,878+ LOC` (1st-pass polishing + visual item/animal/scene polish) |
 
 **`2026-12-20` → `2026-12-27` 주요 변경 사항 (반영 완료):**
 - **`rapier3d = "0.36"` 물리 서브시스템 신설** (`RustEngine3D/src/physics/{world,ragdoll,collision_shape,coord,debug_draw}.rs`): 회전 복합 콜리전·레이어 마스크(`_camera_collision`), 이중선형 LOD0 `HeightField`, 본-캡슐 히트박스, 속도 게이트 CCD 및 완만한 경사 구름 저항, 제로-할당 더블버퍼 래그돌 솔버(적응형 이터레이션, CoM 토크/채찍질/바운스, 동결 래그돌 재동기화 스킵, 분리된 IK 팔로워 잠금)
@@ -159,35 +159,36 @@ ubuntunux-engine/
 │   ├── [Layer 0: Foundation — OS/IO/GPU 의존성 0%, unsafe_code = "forbid"]
 │   │   ├── core_ids            # [구현 완료] Handle<T>, HandleAllocator, HandleArena, AssetGuid
 │   │   ├── core_math           # [구현 완료] LH/YZX 수학, Reversed-Z 카메라, Transform, Aabb/Obb, SeededRng
-│   │   └── core_schema         # [구현 완료] EngineCommand, EngineQuery, Diagnostic, Tuning, RenderFramePacket, VirtualAssetIo/InMemoryAssetIo, Telemetry/FlightRecorder 스키마
+│   │   └── core_schema         # [Phase 1-A 구현] EngineCommand, EngineQuery, Diagnostic, Tuning, RenderFramePacket, VirtualAssetIo/InMemoryAssetIo, Telemetry/FlightRecorder, AssetManifest/SignedAssetManifest/DataOnlyLimits 스키마
 │   │
 │   ├── [Layer 1: Pure Sim & Gameplay Kits — GPU/Window/Audio/IO 의존성 0%]
-│   │   ├── sim_world           # [Phase 0-B 구현] Hybrid SimWorld, f64 Camera-Relative 추출, FlightRecorder 링버퍼 (+ 향후 SimPlugin/SimSchedule, BehaviorRegistry, 리플레이 Diff, Typed Resources, RelationTable, InputFrame, Sim/Cosmetic 분리)
-│   │   └── sim_kits            # [예정] 내부 모듈로 응집:
-│   │       ├── spatial         #   CPU HeightField(Hole Mask + LOD0 bilinear), Static/Dynamic BVH, ChunkCoord, WorldCellStreamer(안전 바닥 락)
-│   │       ├── physics         #   rapier3d 브릿지: 복합 회전 콜리전, 본-캡슐 히트박스, 더블버퍼 래그돌, 아이템 CCD
-│   │       ├── navigation      #   NavGrid, dirty-rect NavBaker, A* + LOS, NavAgent, RTS FlowField/Boids 슬롯
-│   │       ├── motor           #   6-DoF 쿼터니언 회전, 지상/경사/점프/수영/비행 모터 & 스프링 암 카메라 (전략 핫스왑)
-│   │       ├── agent_ai        #   StoneAge 진화형 NPC AI 6대 서브시스템(dna, synapse/LTP, self_monitor, volition, utility_scorer+play_pattern+wardrobe, mind+storylet+somatic)
-│   │       ├── scenario        #   Timeline, Track, 컷신/액터 ControlMode 격리
-│   │       ├── coop            #   다자간 동기화 액션 슬롯 & 포즈 핸드오버 상태 머신
-│   │       ├── playtest_eval   #   PersonaPlaytestBot(Novice/Aggressive/Explorer/Optimizer), FeelMetrics(ImpactSync/foot_skate), FunProxyReport(Entropy/Tension/Frustration)
-│   │       └── ui_core         #   SlotMap 2-Pass 위젯 트리, 둥근 부모 영역 마스크 보존, 포커스, 로컬라이제이션
+│   │   ├── sim_world           # [Phase 2 구현 완료] Hybrid SimWorld, 8페이즈 SimPlugin/SimSchedule, BehaviorRegistry, 세대 캐시형 TuningParam<T>, TypedResources, RelationTable, InputBuffer, CosmeticWorld, rayon parallel_gather_apply, FlightRecorder & ReplayBundle/replay_and_diff
+│   │   └── sim_kits            # [Phase 2 구현 완료] 내부 모듈로 응집:
+│   │       ├── spatial         #   CPU HeightField(Hole Mask + LOD0 bilinear), CollisionBvh, ChunkCoord, WorldCellStreamer(예측 원뿔 + 물리 바닥 안전 락)
+│   │       ├── physics         #   rapier3d 0.36 브릿지: LH↔RH 경계, HeightField 콜라이더, 속도 게이트 CCD, 더블버퍼 래그돌, 본-캡슐 히트박스 리와인드
+│   │       ├── navigation      #   NavGrid, dirty-rect NavBaker, A*, NAV_ISLAND_DETECTED, RTS FlowField/boids_separation
+│   │       ├── motor           #   PlayerController, 6-DoF 쿼터니언 회전/비행, 코요테/선입력/전략 핫스왑, 스프링 암 카메라(_camera_collision)
+│   │       ├── agent_ai        #   StoneAge @ 86d8e2d7 진화형 NPC AI 6대 서브시스템(dna, synapse/LTP, self_monitor, volition, utility+play_pattern+wardrobe, mind+storylet+somatic) + FastNpcAgent 병렬 배치
+│   │       ├── scenario_coop   #   ScenarioTimeline, ControlMode 격리, CoopActionSlot 핸드오버
+│   │       ├── playtest_eval   #   PersonaPlaytestBot(4종), LocomotionFeelReport, ImpactSyncReport, FunProxyReport
+│   │       └── ui_core         #   [Phase 5 구현 완료] SlotMap 2-Pass 위젯 트리, 둥근 부모 영역 마스크 보존, 9-Slice, 게임패드/마우스 포커스, query_ui_tree DTO
 │   │
 │   ├── [Layer 2: Engine Render & Runtime Shell (Native-First)]
-│   │   ├── engine_render       # [Phase 0-B 구현] rhi / rhi_vk(Vulkan 1.3 DynamicRendering, Sync2, per-frame VkGpuProfiler, Swapchain), glTF/DDS 로더(VirtualAssetIo), 2D EntityId BBox, PNG readback (+ 향후 RenderGraph/Feature, gpu-allocator, Bindless, Clustered Forward+, passes/*, font)
-│   │   └── engine_runtime      # [Phase 0-B 구현] vfs(LocalFsProvider), clock(FixedTimestepClock), shutdown(5단계 Lifecycle + SIGINT), runner(headless/winit 실행 루프) (+ 향후 L3/L2/4-Lane 스트리밍, audio, net, watcher, bridge)
+│   │   ├── engine_render       # [Phase 5 구현 완료] rhi / rhi_vk(Vulkan 1.3 DynamicRendering, Sync2, Dedicated Transfer Queue 프로브, L1VramPool gpu-allocator, Bindless/RayQuery 프로브, LookDevPostFxPipeline Compute, GpuProfiler, Swapchain), render_graph(11 RenderFeature), lod(SSE/STBN/CDLOD/Octahedral), skinning(65-bone/MasterPose/Sockets), sprite2d, font(swash 한글 TTF 4× 슈퍼샘플/S-커브 LUT), ssim, passes/{lighting,env_fx}, Filmstrip/AOV
+│   │   └── engine_runtime      # [Phase 6 구현 완료] vfs(LocalFs, UBPK Pak, L3 CAS, TLS 1.3 CDN, L2 Epoch Queue, 4-Lane Loader), watcher(notify+BLAKE3 Auto-Cook), bridge(HotReloadBridge), live_link(TCP), studio/studio_ws(HTTP+RFC 6455 WebSocket 튜닝 서버), platform(Swapchain 복구/커서 그랩/리바인드/TwoFrameRenderRing/TransferQueueCoordinator), audio(vorbis_rs 3D 공간 오디오+.bank), net(RollbackNetAdapter/UDP 루프백/보안 업로드), watchdog(PlaytestWatchdog), clock, shutdown, runner
 │   │
 │   └── [Layer 3: Pipeline, CLI & Game]
-│       ├── engine_pipeline     # [Phase 0-B 구현] cook_shd(Slang+GLSL->SPIR-V+spirq 검증) (+ 향후 asset_db, cook_3d, cook_tex, cook_audio, atlas)
-│       ├── engine_cli          # [Phase 0-B 구현] dump-schemas / headless-sim / inspect-fixtures / check-shaders / offscreen-shot (+ 향후 capture-filmstrip, replay-debug, mcp-asset, atlas, sim-balance)
-│       └── game_next           # [예정] 차기작 도메인 모듈(domain, Headless 가능) + 실행 진입점(app)
+│       ├── engine_pipeline     # [Phase 3+ 구현 완료] asset_db(rayon+BLAKE3, 역참조 DAG, Ed25519 서명, 롤백), cook_3d(.hfield/시임잠금 LOD0..3/HLOD/Octahedral Impostor), cook_tex(PBR/ORM/Mip-Tail-First BC7/BC5/BC4 DDS), cook_audio(Foley+.scd NRT/LUFS/OGG), cook_shd(13모듈 듀얼 프론트엔드 스위트 + .spv/.reflect.json 디스크 출력)
+│       ├── forge_cli           # [분리 준비 완료] 0% 런타임 의존성(Rust/Haskell/Zig 공용) 독립 에셋 쿠커, MCP 8도구(shader.cook 포함), 플러그형 ingest-raw, 골든 픽스처 생성/검증기
+│       ├── engine_cli          # [Phase 6+ 구현 완료] dump-schemas / headless-sim / inspect-fixtures / asset-db / cook-tex / cook-audio / cook-shd / mcp-asset(8도구) / atlas / capture-filmstrip / check-shaders / offscreen-shot / sim-balance / npc-soak / replay-debug / phase3-bench / ingest-raw / livelink-test / phase5-verify / studio
+│       └── game_next           # [Phase 6 구현 완료] "Hearth & Ruin Frontier" 차기작 버티컬 슬라이스(domain: 경제/제작/UtilityBrain/StoryletDirector/병렬 밸런스 + app: 250fps RuntimeApp + verify-e2e)
 │
-├── shaders/                    # [Phase 0-B 구현] slang/(common/camera.slang, passes/static_pbr.slang) & glsl/(postfx/tonemap_luma.comp)
+├── shaders/                    # [Phase 3 구현 완료] slang/(common/camera.slang, passes/{static_pbr,skinned_pbr,landscape_cdlod,sprite_2d}.slang) & glsl/(postfx/{tonemap_luma,lookdev_postfx}.comp, culling/hiz_cull.comp, volumetrics/froxel_fog.comp, ocean/fft_ocean.comp)
+├── spec/                       # [크로스-언어 계약 완료] ASSET_FORMAT_SPEC.md, schemas/(26종), golden_fixtures/(33KB), verify_cross_lang.py(Python stdlib 독립 검증기)
 ├── tools/
-│   └── visualize_data.py       # [예정: Phase 1] 비-Blender 텍스트 데이터/오디오/에셋 그래프 웹 브라우저 Data Atlas 생성·서버
-├── blender_addon_v2/           # [예정: Phase 4] mesh/model/effect(fx)/game_scene/scenario 통합 Blender 5.3 애드온 + Live-Link
-└── studio_web/                 # [예정: Phase 6] Data Atlas를 WebSocket 실시간 튜닝 슬라이더·커브·A/B 보드로 확장
+│   └── visualize_data.py       # [Phase 1~2 구현 완료] 비-Blender 텍스트 데이터/오디오/에셋 그래프 웹 브라우저 Data Atlas 생성·서버
+├── blender_addon_v2/           # [Phase 4+ 구현 완료] 5종 익스포터 + ingest_raw(.blend 저장) + preview_turnaround.py(순수 Python 4방향 시트) + Live-Link
+└── studio_web/                 # [Phase 6 구현 완료] WebSocket 양방향 실시간 튜닝 슬라이더·커브 에디터·A/B 프리셋 보드·밸런스/성능/Data Atlas 통합 UI
 ```
 
 > **공동 개발 실전 검증 호스트 (`GoldenHammer`):** `ubuntunux-engine`은 범용 9-크레이트 토폴로지를 유지하며, 현재는 상위 저장소 `GoldenHammer`(서브모듈 마운트)가 `game_next`의 선행 Living Testbed 역할을 수행합니다. `GoldenHammer`의 **노드 기반 전략 캠페인(동시 점령 · 경로 의존적 전선 변화 · 보상 성장 vs 중요 인물 생존) + `60 Hz` 결정론적 3D 액션 전투** 루프를 통해 `Data Atlas` DAG(Phase 1), `SimWorld`/`OffMapSimState`/`sim-balance`(Phase 2), 65-bone 동적 무기 소켓(Phase 3~4), `ui_core` 캠페인 지도/HUD(Phase 5~6)를 순차 검증합니다.
@@ -348,7 +349,7 @@ ubuntunux-engine/
 
 ## 11. `StoneAge` 진화형 NPC AI 6대 서브시스템 규격 (`sim_kits::agent_ai`)
 
-`StoneAge @ 3b7015cf`의 `behavior/`(`32,591 LOC`, 2026-12-26~27 최신 개선 포함)를 GPU/IO 의존성 0%의 **단일 파일 `≤ 600 LOC` 모듈 6종**으로 분리·이식합니다.
+`StoneAge @ 86d8e2d7`의 `behavior/`(`32,591 LOC`, 2026-12-26~27 최신 개선 포함)를 GPU/IO 의존성 0%의 **단일 파일 `≤ 600 LOC` 모듈 6종**으로 분리·이식했습니다 (`ubuntunux-engine/crates/sim_kits/src/agent_ai/`).
 
 1. **`dna.rs` (`AgentDna` — 선천 기질 & 생리):**
    - 대사/피로/추위 민감도/통증 내성/자연 치유율 + 기질 축(`nurturing`, `curiosity`, `caution`, `attachment`, `autonomy`, `resilience`) + 시냅스 학습률(`plasticity`). 텍스트 `.data` 프로필 상속(`merge_with_base`) 및 실시간 핫리로드.

@@ -1,0 +1,104 @@
+# Ubuntunux Asset Format Specification (`spec v1`)
+
+언어와 엔진 런타임(Rust `ubuntunux-engine`, Haskell `HulkanEngine3D`, Zig 엔진 등)에 **무관하게 동일한 에셋 제작·익스포트 파이프라인과 동일한 읽기 로직**을 공유하기 위한 규범 명세입니다.
+
+`StoneAge`의 형제 서브모듈(`RustEngine3D` + `rust_engine_3d_asset_manager`) 패턴과 동일하게, 아래 디렉터리 세트는 별도 저장소 **`ubuntunux_asset_manager`**로 그대로 분리해 여러 언어의 게임 프로젝트에서 공용 서브모듈로 마운트할 수 있습니다.
+
+```text
+ubuntunux_asset_manager/          # 전 언어 공용 서브모듈 (Rust/Haskell/Zig)
+├── spec/                         # 본 명세, schemas/*.schema.json, golden_fixtures/, verify_cross_lang.py
+├── blender_addon_v2/             # 순수 Python 5종 익스포터 + ingest_raw(.blend 저장) + 순수 Python 4방향 프리뷰
+├── shaders/                      # 공용 Slang/GLSL 소스
+├── tools/                        # Data Atlas (visualize_data.py) + studio_web/
+└── crates/forge_cli/             # 0% 런타임 의존성 CLI & MCP 서버 (8종 도구)
+```
+
+---
+
+## 1. 좌표계 · 단위 · 행렬 규약
+
+| 항목 | 규범 값 |
+| :--- | :--- |
+| **좌표계** | Left-Handed, `+Y Up`, `+Z Forward`, `+X Right` |
+| **Blender 변환** | Blender `RH Z-Up (x, y, z)` → Engine `LH Y-Up (x, z, y)` |
+| **단위** | 길이 `m`, 각도 `rad` (일부 카메라 `deg` 명시), 시간 `sec` / `ticks` |
+| **깊이 버퍼** | Reversed-Z (`near = 1.0`, `far = 0.0`) |
+| **행렬 레이아웃** | Column-major `4×4` (`[[f32; 4]; 4]`) |
+| **삼각형 와인딩** | Outward Clockwise (CW) |
+
+---
+
+## 2. 멀티 엔진 Git Submodule 운영 · 스키마 진화 규칙
+
+1. **Additive-Only Evolutions (`schema_version` 동일 메이저 내):**
+   - 기존 JSON 필드 삭제·이름 변경·바이너리 오프셋 변경을 **금지**하고, 기본값이 있는 선택 필드 추가만 허용합니다.
+   - 모든 언어의 파서는 **알 수 없는 JSON 키를 무시**해야 합니다:
+     - Rust (`serde`): 기본 동작 (단 `#[serde(deny_unknown_fields)]` 금지)
+     - Haskell (`aeson`): 기본 동작
+     - Zig (`std.json`): `.ignore_unknown_fields = true`
+2. **크로스-언어 JSON 구조 원칙:**
+   - 신규 컬렉션은 동적 키 맵 대신 `{ "id": "...", ... }` **배열** 권장 (`frontier_catalog.json` 패턴).
+   - Enum은 `{"kind": "snake_case", ...}` **내부 태그** 사용.
+   - `.matinst` 등 재질 파일은 소스 언어 경로 대신 언어 중립 논리 ID **`"shader": "passes/static_pbr"`**를 포함합니다.
+3. **서브모듈 버전 관리:**
+   - 서브모듈 수정 시 항상 `git checkout main && git pull --rebase` 후 작업하고, **서브모듈 먼저 push → 부모 gitlink 커밋 push** 순서를 지킵니다.
+   - `git config push.recurseSubmodules check`를 활성화해 미푸시 서브모듈 커밋 참조를 방지합니다.
+   - 각 엔진 저장소는 안정 태그(`v1.x.y`)에 핀(Pin)하고, 업그레이드 시 `forge_cli verify-golden` 및 `python3 spec/verify_cross_lang.py`를 통과시킵니다.
+
+---
+
+## 3. 익스포트 산출물 포맷 명세
+
+### 3.1 셰이더: `<name>.spv` + `<name>.reflect.json`
+- **`.spv`:** Little-endian `u32` 배열, 매직 `0x07230203`.
+- **`.reflect.json` (`ShaderReflectArtifact`, `schema_version = 1`):**
+  - `logical_shader_id`, `frontend` (`"slang" | "glsl"`), `stage` (`"vertex" | "fragment" | "compute"`), `entry_point`, `spv_path`, `spv_blake3`, `word_count`.
+  - `reflection`: `push_constant_bytes` (`≤ 128`), `push_constant_members[]`, `descriptors[]` (`set`, `binding`, `descriptor_type`, `name`, `count`, `byte_size`), `inputs[]`, `outputs[]`.
+  - Haskell/Zig 엔진은 별도 SPIR-V 리플렉션을 구현하지 않고 `.reflect.json`만으로 파이프라인 레이아웃을 생성합니다.
+
+### 3.2 텍스처: `<name>.dds` + `<name>.tail.dds` (DX10, `148 B` 헤더)
+- Bytes `0..4`: `b"DDS "`
+- Bytes `4..128`: 표준 `DDS_HEADER` (`height` at `12..16`, `width` at `16..20`, `mipMapCount` at `28..32`, little-endian `u32`)
+- Bytes `128..148`: `DDS_HEADER_DXT10` (`dxgiFormat` at `128..132`, little-endian `u32`: `BC7_UNORM = 98`, `BC7_UNORM_SRGB = 99`, `BC5_UNORM = 83`, `BC4_UNORM = 80`, `R8G8B8A8_UNORM = 28`, `R8G8B8A8_UNORM_SRGB = 29`)
+- Bytes `148..`: Mip0부터 순차 배치된 텍스처 페이로드. `.tail.dds`는 `≤ 64×64` Mip-Tail 선로딩용 동일 포맷 파일.
+
+### 3.3 지형: `<name>.hfield` (UTF-8 JSON)
+- `width`, `height` (`u32 ≥ 2`), `cell_size_m` (`f32`), `origin_xz` (`[f32; 2]`)
+- `heights` (`f32[width * height]`, row-major `gz * width + gx`)
+- `hole_mask` (`bool[width * height]`, `true`이면 구멍/동굴 입구 → `sample_height`는 `None`)
+
+### 3.4 도메인 JSON: `.model`, `.fx`, `.scene`, `.scenario`, `.matinst`
+- `GLTF_SEPARATE` (`.gltf` + `.bin`) 표준 메쉬를 논리 경로로 참조합니다.
+- 모든 파일은 `schemas/*.schema.json` 및 `golden_fixtures/`와 호환됩니다.
+
+### 3.5 아카이브: `UBPK` v1 (`<name>.ubpk`, little-endian)
+```text
+[0..4]                       magic = b"UBPK"
+[4..8]                       version: u32 = 1
+[8..16]                      manifest_len: u64
+[16 .. 16+manifest_len]      SignedAssetManifest UTF-8 JSON bytes
+[+0..+4]                     record_count: u32
+repeat record_count times:
+  path_len: u32
+  path: utf8[path_len]
+  data_offset: u64           # payload_blob 시작점 기준 오프셋
+  compressed_len: u64
+  uncompressed_len: u64
+  compression_tag: u8        # 0 = none, 1 = lz4, 2 = zstd
+  blake3: u8[32]             # 압축 전 원본 데이터의 BLAKE3 다이제스트
+payload_blob: bytes[...]
+```
+
+---
+
+## 4. 검증 명령
+
+```bash
+# 0% 런타임 의존성 CLI로 골든 픽스처 생성/검증 (Rust)
+forge_cli dump-spec-schemas --out-dir spec/schemas
+forge_cli generate-golden --spec-dir spec
+forge_cli verify-golden --spec-dir spec
+
+# 독립 비-Rust 리더로 동일 골든 픽스처 바이트 단위 검증 (Python stdlib 전용)
+python3 spec/verify_cross_lang.py --spec-dir spec
+```

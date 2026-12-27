@@ -10,6 +10,24 @@ pub enum AssetIoError {
     NotFound { path: String },
     #[error("failed to read asset '{path}': {detail}")]
     IoFailure { path: String, detail: String },
+    #[error("manifest signature invalid: {detail}")]
+    SignatureInvalid { detail: String },
+    #[error("integrity mismatch for '{path}': expected {expected}, actual {actual}")]
+    IntegrityMismatch {
+        path: String,
+        expected: String,
+        actual: String,
+    },
+    #[error("size limit exceeded for '{path}': {size_bytes} bytes > max {max_bytes} bytes")]
+    SizeLimitExceeded {
+        path: String,
+        size_bytes: u64,
+        max_bytes: u64,
+    },
+    #[error("forbidden executable/script extension '.{extension}' on asset '{path}'")]
+    ForbiddenExtension { path: String, extension: String },
+    #[error("asset request cancelled for '{path}' (epoch {epoch})")]
+    Cancelled { path: String, epoch: u64 },
 }
 
 /// Normalizes a logical asset path and rejects traversal or unsafe patterns (`ADR-007`).

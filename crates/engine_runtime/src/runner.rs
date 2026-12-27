@@ -1,12 +1,9 @@
 use crate::clock::{FixedTimestepClock, monotonic_now};
+use crate::runner_types::{InputEvent, LoopConfig, RuntimeApp, RuntimeError, RuntimeKey};
 use crate::shutdown::{LifecyclePhase, RunMode, RunSummary, ShutdownController, ShutdownReason};
-use core_schema::RenderFramePacket;
-use engine_render::{
-    OffscreenFrameResult, RenderError, RendererConfig, ShaderBinaryPair, VkRenderer,
-};
+use engine_render::{RenderError, ShaderBinaryPair, VkRenderer};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::sync::Arc;
-use thiserror::Error;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
@@ -14,86 +11,6 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
 use winit::window::{Window, WindowAttributes, WindowId};
-
-#[derive(Debug, Error)]
-pub enum RuntimeError {
-    #[error("renderer error: {0}")]
-    Render(#[from] RenderError),
-    #[error("window/event-loop error: {0}")]
-    Window(String),
-    #[error("application error: {0}")]
-    App(String),
-}
-
-/// Platform-agnostic keyboard inputs delivered to [`RuntimeApp`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum RuntimeKey {
-    W,
-    A,
-    S,
-    D,
-    Up,
-    Down,
-    Left,
-    Right,
-    J,
-    K,
-    L,
-    U,
-    R,
-    Q,
-    Space,
-    ShiftLeft,
-    ControlLeft,
-    Escape,
-    F12,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InputEvent {
-    Key { key: RuntimeKey, pressed: bool },
-    FocusChanged { focused: bool },
-}
-
-/// Startup configuration for [`run_engine_loop`].
-#[derive(Clone, Debug)]
-pub struct LoopConfig {
-    pub title: String,
-    pub mode: RunMode,
-    pub renderer: RendererConfig,
-    pub fixed_dt_sec: f64,
-    pub max_fixed_steps_per_frame: u32,
-    pub max_frames: Option<u64>,
-    pub max_ticks: Option<u64>,
-    pub max_duration_sec: Option<f64>,
-    pub install_signal_handler: bool,
-}
-
-impl Default for LoopConfig {
-    fn default() -> Self {
-        Self {
-            title: "ubuntunux-engine".to_owned(),
-            mode: RunMode::Headless,
-            renderer: RendererConfig::default(),
-            fixed_dt_sec: 1.0 / 60.0,
-            max_fixed_steps_per_frame: 5,
-            max_frames: None,
-            max_ticks: None,
-            max_duration_sec: None,
-            install_signal_handler: true,
-        }
-    }
-}
-
-/// Application callback trait driving both headless and windowed engine loops.
-pub trait RuntimeApp {
-    fn on_init(&mut self, renderer: &mut VkRenderer) -> Result<(), RuntimeError>;
-    fn on_input(&mut self, _event: InputEvent, _shutdown: &ShutdownController) {}
-    fn on_fixed_tick(&mut self, dt_sec: f32, aspect: f32, shutdown: &ShutdownController);
-    fn extract_frame(&self, alpha: f32) -> RenderFramePacket;
-    fn on_frame_rendered(&mut self, _offscreen: Option<OffscreenFrameResult>) {}
-    fn on_shutdown(&mut self, _summary: &RunSummary) {}
-}
 
 fn map_keycode(code: KeyCode) -> Option<RuntimeKey> {
     match code {
@@ -182,12 +99,17 @@ fn run_headless_loop(
             break;
         }
 
+        if let Some(bridge) = &config.hot_reload_bridge {
+            for ev in bridge.drain_events() {
+                app.on_hot_reload(&ev, &mut renderer);
+            }
+        }
         app.on_fixed_tick(dt_sec, aspect, &shutdown);
         total_ticks += 1;
 
         if shutdown.is_requested() {
             let packet = app.extract_frame(1.0);
-            if let Ok(result) = renderer.render_offscreen(&packet) {
+            if let Ok((_, result)) = renderer.render_offscreen_lookdev(&packet) {
                 gpu_ms_sum += result.telemetry.total_gpu_ms;
                 total_frames += 1;
                 app.on_frame_rendered(Some(result));
@@ -196,7 +118,7 @@ fn run_headless_loop(
         }
 
         let packet = app.extract_frame(1.0);
-        let result = renderer.render_offscreen(&packet)?;
+        let (_, result) = renderer.render_offscreen_lookdev(&packet)?;
         gpu_ms_sum += result.telemetry.total_gpu_ms;
         total_frames += 1;
         app.on_frame_rendered(Some(result));
@@ -451,6 +373,13 @@ impl ApplicationHandler for WindowedHost<'_> {
                     self.total_ticks += 1;
                     if self.shutdown.is_requested() {
                         break;
+                    }
+                }
+                if let Some(bridge) = &self.config.hot_reload_bridge
+                    && let Some(renderer) = self.renderer.as_mut()
+                {
+                    for ev in bridge.drain_events() {
+                        self.app.on_hot_reload(&ev, renderer);
                     }
                 }
                 let packet = self.app.extract_frame(self.clock.alpha());

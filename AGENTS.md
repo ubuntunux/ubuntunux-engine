@@ -20,7 +20,7 @@
 3. **문서 우선 동기화:**
    - 새로 확인된 서브시스템·규약·의존성과 갱신된 기준선 커밋 SHA를 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 및 [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)에 먼저 반영한 뒤(또는 같은 작업에서 함께 갱신) 구현을 진행합니다.
 
-- **현재 감사 기준선 (`2026-12-27`):** `RustEngine3D @ aa6dab0` (`67,047 LOC`) · `StoneAge @ 3b7015cf` (`174,878 LOC`)
+- **현재 감사 기준선 (`2026-12-27`):** `RustEngine3D @ aa6dab0` (`67,047 LOC`) · `StoneAge @ 51fce9f0` (`174,878 LOC`)
 
 ---
 
@@ -41,7 +41,7 @@
    - **Phase 0-A (Headless Kernel / CLI):** `engine_cli` 종단 실행 (`dump-schemas --out-dir`, `headless-sim --commands-file ... --verify-determinism --dump-frame-packet`, `inspect-fixtures`)으로 스키마 파일, 보간 행렬/AABB, `BLAKE3` 해시 검증.
    - **Phase 0-B ~ Phase 4 (Offscreen Renderer / MCP Resource Factory / Data Atlas):** 실제 `StoneAge` 픽스처로 `engine_cli offscreen-shot` 또는 `mcp-asset`을 실행하고, 생성된 PNG(및 2D `EntityId` BBox JSON)를 시각적으로 확인하며 Vulkan Validation Layer 에러 0건 및 GPU/오디오/텍스처 JSON 텔레메트리를 확인. Phase 1+에서 비-Blender 데이터/파이프라인 변경 시 `engine_cli atlas` / `tools/visualize_data.py` 웹 `Data Atlas` 출력도 함께 검증하고, 모션·전투·감각·AI 변경 시 `capture-filmstrip`, `replay-debug`, `ImpactSync`/`LocomotionFeel`/`FunProxyReport` 텔레메트리도 함께 검증.
    - **Phase 5+ (Interactive Runtime):** 인터랙티브 실행(윈도우/입력/오디오/UI/라이브 `engine_runtime::bridge` 핫리로드) 또는 자동화 시나리오 플레이 테스트로 실사용 흐름을 검증.
-   - 임시 테스트 스크립트/출력 파일은 저장소 밖(`/tmp` 등)에 생성하고 검증 후 반드시 정리합니다.
+   - 검증 및 플레이 테스트 출력은 Git 무시 대상인 프로젝트 로컬 `tmp/<YYYYMMDD_HHMMSS>_<tag>/`에 날짜별로 보관하며, `./run_test.sh` 실행 시 `tools/cleanup_tmp_runs.py`가 기간(기본 `7일`)·개수(기본 `20개`)·용량(기본 `500 MB`) 초과분을 오래된 순으로 자동 정리합니다(최소 `1개`·비정형 폴더/심볼릭 링크 보호). 직접 CLI 호출 기본값도 로컬 `tmp/latest/...`를 사용합니다.
 3. **변경 내역 점검 · 문서 동기화 · 간결한 커밋 초안 작성 (`git commit` / `git push` 직접 실행 금지)**
    - 작업/Phase 완료 시 **`README.md`, `docs/ARCHITECTURE.md`, `docs/IMPLEMENTATION_PLAN.md`를 항상 코드 상태와 함께 동기화**합니다.
    - `git status` 및 `git diff --stat`으로 의도하지 않은 변경이나 임시/스크래치 파일이 섞이지 않았는지 확인합니다.

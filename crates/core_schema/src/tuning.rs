@@ -16,12 +16,19 @@ pub struct TuningParamDescriptor {
 /// Deterministic ordered map of live tuning parameters.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TuningStore {
+    #[serde(default)]
+    pub generation: u64,
     pub groups: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
 }
 
 impl TuningStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[inline]
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn set(
@@ -34,6 +41,7 @@ impl TuningStore {
             .entry(group.into())
             .or_default()
             .insert(key.into(), value);
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn get(&self, group: &str, key: &str) -> Option<&serde_json::Value> {

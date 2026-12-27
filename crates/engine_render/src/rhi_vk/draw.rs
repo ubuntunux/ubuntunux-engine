@@ -14,6 +14,15 @@ impl VkRenderer {
         &mut self,
         packet: &RenderFramePacket,
     ) -> Result<OffscreenFrameResult, RenderError> {
+        let (_rgba, result) = self.render_offscreen_rgba(packet)?;
+        Ok(result)
+    }
+
+    #[allow(unsafe_code)]
+    pub fn render_offscreen_rgba(
+        &mut self,
+        packet: &RenderFramePacket,
+    ) -> Result<(Vec<u8>, OffscreenFrameResult), RenderError> {
         let width = self.offscreen.width;
         let height = self.offscreen.height;
         self.update_camera_ubo(packet, width, height)?;
@@ -154,22 +163,25 @@ impl VkRenderer {
         let entity_bboxes = project_entity_bboxes(packet, width, height);
         let (validation_error_count, validation_warning_count) = self.ctx.validation_counts();
 
-        Ok(OffscreenFrameResult {
-            png_bytes,
-            telemetry: OffscreenRenderTelemetry {
-                width,
-                height,
-                device_name: self.ctx.device_name.clone(),
-                validation_enabled: self.ctx.validation_enabled,
-                validation_error_count,
-                validation_warning_count,
-                total_gpu_ms,
-                passes,
-                draw_count,
-                triangle_count,
-                entity_bboxes,
+        Ok((
+            rgba,
+            OffscreenFrameResult {
+                png_bytes,
+                telemetry: OffscreenRenderTelemetry {
+                    width,
+                    height,
+                    device_name: self.ctx.device_name.clone(),
+                    validation_enabled: self.ctx.validation_enabled,
+                    validation_error_count,
+                    validation_warning_count,
+                    total_gpu_ms,
+                    passes,
+                    draw_count,
+                    triangle_count,
+                    entity_bboxes,
+                },
             },
-        })
+        ))
     }
 
     #[allow(unsafe_code)]
@@ -355,7 +367,7 @@ impl VkRenderer {
     }
 
     #[allow(unsafe_code)]
-    fn record_scene_pass(
+    pub(crate) fn record_scene_pass(
         &self,
         cmd: vk::CommandBuffer,
         color_view: vk::ImageView,
@@ -490,7 +502,7 @@ impl VkRenderer {
     }
 
     #[allow(unsafe_code)]
-    fn update_camera_ubo(
+    pub(crate) fn update_camera_ubo(
         &self,
         packet: &RenderFramePacket,
         width: u32,

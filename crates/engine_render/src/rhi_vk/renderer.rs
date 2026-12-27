@@ -26,6 +26,7 @@ pub struct VkRenderer {
     pub(crate) ctx: VkContext,
     pub(crate) profiler: VkGpuProfiler,
     pub(crate) pipeline: StaticPbrPipeline,
+    pub(crate) postfx: Option<crate::rhi_vk::postfx::LookDevPostFxPipeline>,
     pub(crate) camera_ubo: GpuBuffer,
     pub(crate) offscreen: OffscreenTargets,
     pub(crate) swapchain: Option<VkSwapchain>,
@@ -36,6 +37,7 @@ pub struct VkRenderer {
     pub(crate) textures: BTreeMap<AssetGuid, GpuImage>,
     pub(crate) materials: BTreeMap<AssetGuid, RegisteredMaterial>,
     pub(crate) clear_color: [f32; 4],
+    pub(crate) color_format: vk::Format,
     shut_down: bool,
 }
 
@@ -122,6 +124,7 @@ impl VkRenderer {
             ctx,
             profiler,
             pipeline,
+            postfx: None,
             camera_ubo,
             offscreen,
             swapchain,
@@ -132,6 +135,7 @@ impl VkRenderer {
             textures: BTreeMap::new(),
             materials: BTreeMap::new(),
             clear_color: config.clear_color,
+            color_format: pipeline_color_format,
             shut_down: false,
         })
     }
@@ -167,6 +171,81 @@ impl VkRenderer {
             self.ctx.wait_idle();
             old.destroy(&self.ctx.device);
         }
+        Ok(())
+    }
+
+    /// Hot-reloads a texture in place and rebinds every material descriptor set referencing it.
+    pub fn update_texture_and_rebind(
+        &mut self,
+        guid: AssetGuid,
+        texture: &CpuTextureData,
+    ) -> Result<usize, RenderError> {
+        let gpu = GpuImage::upload_texture(&self.ctx, texture)?;
+        let new_view = gpu.view;
+        self.ctx.wait_idle();
+        if let Some(mut old) = self.textures.insert(guid, gpu) {
+            old.destroy(&self.ctx.device);
+        }
+
+        let mut rebound = 0usize;
+        let mat_keys: Vec<AssetGuid> = self
+            .materials
+            .iter()
+            .filter(|(_, m)| m.texture == Some(guid))
+            .map(|(k, _)| *k)
+            .collect();
+        for key in mat_keys {
+            let new_set = self.pipeline.allocate_and_write_set(
+                &self.ctx.device,
+                self.camera_ubo.buffer,
+                new_view,
+            )?;
+            if let Some(mat) = self.materials.get_mut(&key) {
+                mat.descriptor_set = new_set;
+                rebound += 1;
+            }
+        }
+        Ok(rebound)
+    }
+
+    /// Hot-reloads SPIR-V shader binaries, rebuilding the graphics pipeline and material sets.
+    pub fn reload_shaders(&mut self, shaders: &ShaderBinaryPair) -> Result<(), RenderError> {
+        let new_pipeline = StaticPbrPipeline::create(
+            &self.ctx.device,
+            shaders,
+            self.color_format,
+            vk::Format::D32_SFLOAT,
+            MAX_MATERIAL_SETS,
+        )?;
+        self.ctx.wait_idle();
+        let new_fallback_set = new_pipeline.allocate_and_write_set(
+            &self.ctx.device,
+            self.camera_ubo.buffer,
+            self.fallback_texture.view,
+        )?;
+        let mut new_sets = Vec::with_capacity(self.materials.len());
+        for (guid, mat) in &self.materials {
+            let view = mat
+                .texture
+                .and_then(|t| self.textures.get(&t))
+                .map(|img| img.view)
+                .unwrap_or(self.fallback_texture.view);
+            let set = new_pipeline.allocate_and_write_set(
+                &self.ctx.device,
+                self.camera_ubo.buffer,
+                view,
+            )?;
+            new_sets.push((*guid, set));
+        }
+
+        let mut old_pipeline = std::mem::replace(&mut self.pipeline, new_pipeline);
+        self.fallback_set = new_fallback_set;
+        for (guid, set) in new_sets {
+            if let Some(mat) = self.materials.get_mut(&guid) {
+                mat.descriptor_set = set;
+            }
+        }
+        old_pipeline.destroy(&self.ctx.device);
         Ok(())
     }
 
@@ -220,6 +299,9 @@ impl VkRenderer {
         self.fallback_texture.destroy(&self.ctx.device);
         self.offscreen.destroy(&self.ctx.device);
         self.camera_ubo.destroy(&self.ctx.device);
+        if let Some(mut pf) = self.postfx.take() {
+            pf.destroy(&self.ctx.device);
+        }
         self.pipeline.destroy(&self.ctx.device);
         self.profiler.destroy(&self.ctx.device);
         if let Some(mut sc) = self.swapchain.take() {

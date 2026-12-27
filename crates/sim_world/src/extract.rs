@@ -72,5 +72,9 @@ pub fn extract_render_packet(world: &SimWorld, alpha: f32) -> RenderFramePacket 
         skin_matrices: Vec::new(),
         ui_primitives: Vec::new(),
         debug_primitives: Vec::new(),
+        sprites_2d: Vec::new(),
+        tile_chunks_2d: Vec::new(),
+        lookdev: core_schema::LookDevPostFxSettings::default(),
+        halton_jitter_px: core_math::halton_2_3(world.tick() as u32),
     }
 }

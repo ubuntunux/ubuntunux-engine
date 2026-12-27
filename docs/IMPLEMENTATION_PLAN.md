@@ -15,7 +15,7 @@
 - **AI 주도 구현 + 마일스톤 브리핑 (`ADR-005`):** AI가 구현·검증을 주도하고 단계 완료 시 핵심 계약·검증 결과를 브리핑합니다.
 - **작업 완료 4단계 게이트:** 모든 작업 종료 전 [`AGENTS.md`](../AGENTS.md)의 4단계 게이트(① 의도 대조 & `fmt`/`clippy`/`test`, ② 실행/플레이 테스트, ③ 변경 내역 점검 및 커밋 메시지 초안 제시 — 에이전트 직접 `git commit`/`git push` 금지, ④ 마일스톤 브리핑)를 통과합니다.
 - **게임 주도 실전 검증 + 엔진 로드맵 준수 & 문서 동시 갱신:** 동반 게임(`GoldenHammer`: 전략 지역 수복 캠페인 + 결정론적 3D 액션 전투 이중 루프) 개발을 중심으로 필요한 엔진 기능을 실전 검증하되, **전체적인 개발 진행 순서는 본 문서의 Phase 로드맵(Phase 0-A ~ Phase 6: `Data Atlas` DAG, `OffMapSimState`/`sim-balance` 경로·생존 시뮬레이션, 동적 무기 소켓, 캠페인 지도 UI 등)을 따릅니다.** 각 작업/Phase 완료 시 엔진 문서(`README.md`, `docs/ARCHITECTURE.md`, `docs/IMPLEMENTATION_PLAN.md`)와 게임 쪽 문서를 항상 함께 업데이트합니다.
-- **업스트림 재분석 우선 원칙 (Pre-Port Upstream Re-Audit):** `RustEngine3D` 및 `StoneAge`에서 기능/모듈을 옮겨올 때마다 최신 업스트림 커밋과 대상 파일을 읽기 전용으로 재분석하고 [`ARCHITECTURE.md`](ARCHITECTURE.md) 및 본 문서를 먼저 갱신합니다. (`2026-12-27` 기준선: `RustEngine3D @ aa6dab0`, `StoneAge @ 3b7015cf`)
+- **업스트림 재분석 우선 원칙 (Pre-Port Upstream Re-Audit):** `RustEngine3D` 및 `StoneAge`에서 기능/모듈을 옮겨올 때마다 최신 업스트림 커밋과 대상 파일을 읽기 전용으로 재분석하고 [`ARCHITECTURE.md`](ARCHITECTURE.md) 및 본 문서를 먼저 갱신합니다. (`2026-12-27` 기준선: `RustEngine3D @ aa6dab0`, `StoneAge @ 86d8e2d7`)
 
 ### Core MVP 5대 축 (최소 실행 가능 엔진 기준)
 1. 무전역 커널 (`core_ids`, `core_math`, `core_schema`, `sim_world`) — **Phase 0-A (완료)**
@@ -70,6 +70,24 @@ flowchart LR
 ### Phase 1: MCP 리소스 팩토리 · 웹 `Data Atlas` · 조기 Auto-Cook 핫리로드
 
 - **목표:** 대량 이식 전에 에셋 DB/쿠커/MCP 서버, **사람이 브라우저로 확인하는 `Data Atlas`**, 그리고 **파일 저장 즉시 반영되는 Auto-Cook Watcher + 최소 `winit` 프리뷰 핫리로드**를 먼저 개통합니다.
+- **세부 마일스톤 현황:**
+  - **Phase 1-A (`asset_db` · 보안 VFS / 3계층 캐시 · 4-Lane 로딩 · `GoldenHammer` 캠페인 스키마): *(완료)***
+    - `core_schema`: `AssetManifest`, `SignedAssetManifest`, `AssetKind`, `CacheCompression`, `AssetMetrics`, `CasChunkSpec`, `BrokenReference`, `ImpactDryRunReport`, `ManifestRollbackRecord`, `DataOnlyLimits` 및 `AssetIoError` 보안 에러 변형 추가 (엔진+게임 통합 **29개** JSON Schema 덤프)
+    - `engine_pipeline::asset_db`: `rayon` + 스트리밍 `BLAKE3` 병렬 스캐너, `.dds`/`.gltf`/`.model`/`.matinst`/`.scene`/`.data`/`.json` 메타데이터·역참조 DAG(`scanner.rs` + `metadata.rs`, 모두 `≤ 600 LOC`), `ed25519-dalek` 서명·검증, `temp → rename` 원자적 롤백 스토어
+    - `engine_runtime::vfs`: `LocalFsProvider`, 서명 검증 `UBPK` `PakChunkProvider`, 평면 CAS `L3DiskCache`(`LZ4`/`Zstd` 압축 상한 + 핀 보호 하이브리드 LRU/LFU), `rustls` **TLS 1.3 전용** + `ed25519` + `BLAKE3` `HttpCdnStreamCache`, `L2PriorityQueue`(속도 예측 원뿔 & Epoch 취소), `FourLaneLoader` + `AssetPlaceholderBank`(원자적 Ready 스왑)
+    - `engine_cli asset-db`: `scan` / `impact` / `rollback` / `pack-pak` 서브커맨드 추가
+    - **실측 검증 결과:** `StoneAge/resources` 읽기 전용 **`10,322`개 파일(`3.39 GB`)** 스캔·청크 해싱·메타데이터·Ed25519 서명 **`823.94 ms`**, DDS VRAM **`971.6 MiB`**, `power_stone_base.dds` 다단계 역참조 영향 분석(`matinst` → `model`, `699,064 B`) 성공, `ubuntunux-engine` 테스트 **40/40 통과**(`rcgen` 로컬호스트 TLS 1.3 서버·위변조/실행파일 확장자/압축폭탄 차단·LRU/핀 축출·4-Lane 스왑/취소 포함)
+  - **Phase 1-B (`cook_tex` · `cook_audio` · `mcp-asset`): *(완료)***
+    - `engine_pipeline::cook_tex`: PBR 알베도(`sRGB 30..243`)/노멀(`+Z` & 단위길이) 감사, `ORM` 채널 패커(`*.pack.json`), `rusty_dds` 기반 **`Mip-Tail-First` `BC7`/`BC5`/`BC4`/`BC3`/`BC1`/`RGBA8` DDS + `≤ 64×64` `.tail.dds`** 쿠킹 및 VRAM 절감 리포트 (**실측:** `256×256` BC7/BC5/ORM **`349,524 B → 87,408 B` (`74.99%` 절감)**, `.tail.dds` `5,636 B`, 경고 0건)
+    - `engine_pipeline::cook_audio`: `.wav`(`hound`)/`.ogg`(`vorbis_rs`) 디코더·인코더, Foley + **실제 헤드리스 `sclang` SuperCollider `.scd` NRT 합성** 하이브리드 `.bank` 믹싱, 음향 텔레메트리(`LUFS`/`TruePeak`/`RMS`/`Crest`/`DC`/3대역/루프 Zero-Crossing), 목표 라우드니스 정규화 & 소프트 리미터 (**실측:** `hammer_impact.bank` **`-18.87 LUFS`, `-1.00 dBTP`, `DC 1.6e-10`**, Low `60.1%`/Mid `39.9%`/High `0.02%`)
+    - `engine_cli mcp-asset`: stdio JSON-RPC 2.0 서버로 6종 도구(`asset.search`, `asset.impact_dry_run`, `asset.rollback`, `texture.inspect_and_cook`, `audio.analyze_and_cook`, `shader.verify`) 전수 왕복 검증 통과
+  - **Phase 1-C (웹 `Data Atlas` · Auto-Cook Watcher · 라이브 핫리로드 · `capture-filmstrip`): *(완료)***
+    - `tools/visualize_data.py` + `engine_cli atlas`: 단일 오프라인 정적 HTML(및 `--serve`) 4대 뷰(① 에셋/역참조 DAG, ② 캠페인 전선/보스 보상/NPC/AI 레이더/2D 스프라이트, ③ `<audio>` OGG 청음·파형·`.scd` 레시피, ④ EN/KR `l10n`/진단/`Tension Wave`/`3×4` 필름스트립) — **실측 `474 KB`, `37` 에셋, 깨진 참조 `0건`, `24` l10n 키**
+    - `engine_runtime::{watcher, bridge}` + `VkRenderer::{update_texture_and_rebind, reload_shaders}`: `notify` + `BLAKE3` 중복 제거 증분 감시 및 무중단 핫리로드 (**실측 지연 `< 300 ms`**)
+    - `engine_render::filmstrip` + `engine_cli capture-filmstrip` / `gh_cli capture-filmstrip`: **`3×4` (`1290×548`)** 연속 프레임 PNG(`wireframe_bbox`/`entity_id_mask`/`depth`/`lit` AOV + 5×7 HUD 스탬프), **VVL 에러 0 / 경고 0**, 시각 판독 통과
+- **Phase 1 전체 완료 검증 결과 (Exit Gate 통과):**
+  - `StoneAge/resources` **`10,322`개 파일(`3.40 GB`)** 병렬 `BLAKE3` 스캔 **`626.40 ms` (`0.63 s`)**, DDS VRAM **`971.6 MiB`**
+  - `ubuntunux-engine` 테스트 **44/44**, `GoldenHammer` 테스트 **12/12**, 경고 0건, 모든 `.rs` 파일 **`≤ 600 LOC`**
 - **작업 목록:**
   1. **`engine_pipeline::asset_db`:** `BLAKE3` 기반 `asset_manifest.json`(+ **`ed25519` 서명 포맷 및 Content-Addressed 캐시 규격**), 태그 카탈로그(실측 치수·삼각형·본·콜리전·VRAM 자동 기록), 다단계 역참조 DAG, `--impact` 드라이런 및 롤백.
   2. **`engine_runtime::vfs` (`VirtualAssetIo` 구현체):** `LocalFsProvider` / `PakChunkProvider` / **`HttpCdnStreamCache`(`rustls` TLS 1.3 + `ed25519` + `BLAKE3` 검증 + Data-Only 크기 한도)**, **`L3` `LZ4`/`Zstd` 원자적(`temp→rename`) 디스크 캐시 + LRU/LFU 상한**, **`L2` Epoch 취소·속도 예측 원뿔 우선순위 큐**, **4-Lane 락-프리 로딩 파이프라인**, 내장 Placeholder 스왑.
@@ -86,16 +104,22 @@ flowchart LR
 
 ---
 
-### Phase 2: 순수 CPU `sim_kits` & 몬테카를로 `sim-balance` (GPU 0% 트랙)
+### Phase 2: 순수 CPU `sim_kits` & 몬테카를로 `sim-balance` (GPU 0% 트랙) *(완료)*
 
 - **목표:** GPU 없이 지형·물리·길찾기·이동·자율 AI·시나리오·밸런스 시뮬레이션이 초당 수만 틱으로 돌아가게 합니다.
+- **완료 검증 결과 (Exit Gate 통과):**
+  - **결정론적 NPC 소크 테스트 (`engine_cli npc-soak`):** `50 NPC × 100,000 틱`(시드 `20261227`) **`2,050.35 ms` (`48,772 ticks/sec`)**, 병렬/순차 `BLAKE3` 해시 바이트 단위 일치(`dcf796c8eebd668ccc34a4feee84ffafff536163d1588776c276fad282944955`, `determinism_verified: true`)
+  - **`sim-balance` 몬테카를로:** 엔진 `1,000`회 **`1.38 ms`**(`win_rate 1.0`, `avg_ttk 134.6틱`), `GoldenHammer` 3개 루트 × `1,000`회(`3,000`회) **`4.67 ms`** — 초기 밸런스 결함(보상 지역 즉시 재점령·구출 NPC 무조건 사망)을 실측으로 검출·수정하여 `route_chokepoint_defense`(`win_rate 100.0%`, 생존 NPC `3/3`, 보상 `3`, 적 점령 `1.0`, 보스 TTK `328.0틱`) vs `route_blitz_breakthrough`(`98.8%`, `3/3`, 보상 `2`, 적 점령 `2.01`, TTK `408.4틱`) vs `route_full_annihilation`(`86.1%`, `1/3`, 사망 `2`, 보상 `3`, 적 점령 `2.14`, TTK `436.9틱`) 딜레마 곡선 확인
+  - **`replay-debug` 시간 여행 1틱 Diff:** 엔진(`intentional_velocity_spike_repro`, `diff_count: 21`, `bug_isolated_exact_tick: true`) 및 `GoldenHammer`(`gh_injected_poise_bug_tick_10`, tick 11 `gh_combat_stats` 1틱 격리, `diff_count: 1`, `bug_isolated_exact_tick: true`)
+  - **`playtest-eval` & `Data Atlas` 통합:** `ImpactSync`(`max_offset_ms: 16.67 ms`, `1틱`, `samples: 29`, `all_within_33ms: true`), `LocomotionFeel`(`latency: 1틱`, `foot_skate: 1.5 cm/s`, `camera_spike_count: 0`), 4종 `PersonaPlaytestBot`(`novice`/`aggressive`/`explorer`/`optimizer`, `entropy 1.25~2.22 bits`, `dominant_strategy_warning: false`, 진단 **0건**), `engine_cli atlas --sim-balance-json --fun-proxy-json` HTML **`81 KB`**(`37` 에셋, 깨진 참조 **0건**, `sim_balance` + `fun_proxy` 섹션 확인)
+  - **정적 검증:** `ubuntunux-engine` 테스트 **48/48**, `GoldenHammer` 테스트 **13/13**, `fmt`/`clippy -D warnings` 경고 **0건**, 모든 `.rs` 파일 **`≤ 600 LOC`** (최대 `sim_world/src/world.rs` `600 LOC`)
 - **작업 목록 (`sim_world` 확장 + `crates/sim_kits` 내부 모듈 + `engine_pipeline::cook_3d` 지형 사이드카):**
   0. **`Hybrid SimWorld` + `SimPlugin` / `SimSchedule` (`ADR-008`, `ADR-009`):** 고정 8페이즈 스케줄(`InputIngest → PreSimSnap → AiPerception → AiDecision → GameplayRules → MotorAndPhysics → PostSimReconcile → FrameExtract`), 시스템별 런타임 ON/OFF & CPU 타이밍, **`BehaviorRegistry` 전략 핫스왑**, 세대 캐시형 **`TuningParam<T>`**, `Typed World Resources`, `RelationTable`, **`(Tick, PlayerId, InputFrame)` 입력 버퍼**, **`Sim` vs `Cosmetic` 분리**, **`rayon` Read-Only Gather → 정렬 → 순차 Apply**, **Smart Object Affordance 태그**.
   1. `spatial`: `.gltf` 지형 → CPU 이중선형 LOD0 `.hfield`(**`Hole Mask` 동굴 구멍 지원**), `CollisionBVH`, `_camera_collision` 레이어, 대규모/비행 월드용 `ChunkCoord(i32×3) + LocalOffset(f32×3)`, **`WorldCellStreamer` (예측 원뿔 선행 스트리밍 + 물리 바닥 안전 락)**.
   2. `physics` (`rapier3d`): 회전 복합 콜리전, 레이어 마스크, 본-캡슐 히트박스(+FPS 리와인드 스냅샷 슬롯), 속도 게이트 CCD/구름 저항, 제로-할당 더블버퍼 래그돌 솔버(적응형 이터레이션, CoM 토크/채찍질/바운스, 동결 재동기화 스킵, 분리된 IK 팔로워 잠금).
   3. `navigation`: `NavGrid`, dirty-rect `NavBaker`, A* + LOS, `NavAgent`, 고립 구역(`NAV_ISLAND_DETECTED`) 진단기 + **RTS용 `FlowField`/Boids 군집 모듈 슬롯**.
   4. `motor`: **6-DoF 쿼터니언 회전 적분**, 지상·경사·점프·수영·비행(Aerodynamics 슬롯) 이동 물리, `Controller(PlayerId) ↔ Pawn` 분리 및 스프링 암 카메라 충돌(`_camera_collision` + 동굴 천장 클램프) — `BehaviorRegistry`로 런타임 전략 교체 가능.
-  5. `agent_ai` (`StoneAge @ 3b7015cf` 최신 6대 서브시스템 분리 이식, 각 파일 `≤ 600 LOC`):
+  5. `agent_ai` (`StoneAge @ 86d8e2d7` 최신 6대 서브시스템 분리 이식, 각 파일 `≤ 600 LOC`):
      - `dna`: 선천 생리/기질 DNA + `.data` 상속/핫리로드
      - `synapse` + `interpreter`: 8대 `AffectDrive`, `SynapseEdge`/`ActionSynapseEdge`, 습관화 감쇠, 수면 가지치기, **`LTP`(`_is_permanent`) 영구 강화**
      - `self_monitor`: `InteroceptiveSnapshot`/`ActionEpisodeTrace` **원심 복사 기대 완화량 평가 피드백 루프**
@@ -113,9 +137,19 @@ flowchart LR
 
 ---
 
-### Phase 3: 선언적 RenderGraph · 조기 룩뎁(Look-Dev) · Slang/GLSL 피처 승격
+### Phase 3: 선언적 RenderGraph · 조기 룩뎁(Look-Dev) · Slang/GLSL 피처 승격 *(완료)*
 
 - **목표:** AI/외부 에셋을 최종 아트 디렉션 셰이딩 아래서 조기에 검수할 수 있도록 **통일 룩뎁/포스트프로세스를 앞당겨** 올리고, 나머지 검증된 렌더링 피처를 `engine_render` 위로 승격합니다.
+- **완료 검증 결과 (Exit Gate 통과):**
+  - **듀얼 프론트엔드 셰이더 스위트 (`cook_shd::compile_phase3_shader_suite`):** 신규 Slang/GLSL 7종 포함 총 **13개 모듈(`8` Slang + `5` GLSL)** 컴파일·`spirq` 리플렉션 통과 (최대 PushConstant **`112 B ≤ 128 B`**, 링크 진단 **0건**)
+  - **선언적 `RenderGraph` & `L1VramPool` (`gpu-allocator 0.28`):** 11개 `RenderFeature` 노드, 컴파일 시간 **`22.5 µs`**, 자동 `Synchronization2` 배리어 **6건**, Transient 리소스 **11개(앨리어싱 6개)**, 기능 토글 시 `fft_ocean_rain_ripples`/`gaussian_splat_optional` 즉시 컬링, RTX 4080 SUPER `bindless_supported: true` / `ray_query_supported: true`, `L1VramPool` 서브 할당/업로드 예산/지연 해제 테스트 통과 (**VVL 0/0**)
+  - **`cook_3d` 오프라인 베이커 & Zero-Pop LOD:** `power_stone.gltf` 기준 시임 잠금 **`LOD0..3` = `152 → 76 → 38 → 15 tris`**, `HLOD` 드로우콜 **`1`**, Octahedral Impostor 커버리지 **`17.5%`** (`GoldenHammer` 파이터 `96 → 48 → 24 → 10 tris`)
+  - **실측 멀티패스 GPU 타이밍 & 골든 SSIM (`engine_cli phase3-bench`, `640×360`, RTX 4080 SUPER):**
+    - `stoneage_forest` (`birch_tree_00.gltf`, `6,068 tris`): **`0.054 ms`** (`scene_depth_and_pbr_pass 0.008 ms` / `lookdev_postfx_compute 0.009 ms` / `readback_transfer 0.036 ms`)
+    - `stoneage_beach_prop` (`power_stone.gltf` + `.dds`): **`0.050 ms`**, 반복 골든 SSIM **`1.0000`**
+    - `stoneage_pixelart_16bit`: **`0.057 ms`**, 표준 대비 16-bit 픽셀아트 변화 SSIM **`0.8981`** (mean abs diff `3.49`)
+    - **VVL 에러 0건, 경고 0건**, 출력 PNG 시각 검증 통과 (`lookdev_postfx.comp` 이중 톤매핑 sRGB→선형→ACES→sRGB 보정 반영)
+  - **정적 검증:** `ubuntunux-engine` 테스트 **53/53**, `GoldenHammer` 테스트 **13/13**, `fmt`/`clippy -D warnings` 경고 **0건**, 모든 `.rs` 파일 **`≤ 600 LOC`** (`29,831 LOC`)
 - **작업 목록 (`crates/engine_render` + `engine_pipeline::cook_3d`):**
   1. `render_graph` & `rhi_vk` 코어: **`RenderFeature` 모듈형 플러그인 트레이트(런타임 패스 토글 & 서브-ms 재컴파일)**, **`L1` `gpu-allocator` VRAM 서브 할당 풀 + 프레임당 업로드 예산**, **`Depth/Thin Prepass(Hi-Z) + GPU-Driven Indirect Culling + Clustered Forward+`**, 자동 `Synchronization2` 배리어, Bindless 텍스처 테이블, CPU 계산 **`Camera-Relative Rendering`**, **Motion Vector + Reversed-Z Depth + Halton Jitter** 출력(DLSS/FSR/XeSS 대응).
   2. **무튀김(Zero-Pop) Seamless LOD 파이프라인 (`ADR-010`):** `SSE` + `±10%` 히스테리시스, **`STBN` 블루노이즈 스크린 도어 디더 크로스페이드**, **`CDLOD` 지형 정점 지오모핑**, `cook_3d`의 **`meshopt` 시임 잠금 `LOD0..3` + 셀 `HLOD` + Octahedral Impostor 베이크**.
@@ -128,9 +162,16 @@ flowchart LR
 
 ---
 
-### Phase 4: `blender_addon_v2` (5종 통합 제작) · `mesh.ingest_raw` · Live-Link
+### Phase 4: `blender_addon_v2` (5종 통합 제작) · `mesh.ingest_raw` · Live-Link *(완료)*
 
 - **목표:** 시각화 가능한 5종 데이터(**`mesh`, `model`, `effect(fx)`, `game_scene`, `scenario`**)를 Blender 5.3 한곳에서 결정론적으로 제작·검수하고, **엔진 뷰포트 Live-Link**로 Godot/Unity급 시각 이터레이션을 확보합니다.
+- **완료 검증 결과 (Exit Gate 통과):**
+  - **`blender_addon_v2/` (Blender 5.3.1, 5도메인 통합 + `re3d.*` 오퍼레이터):** `export_mesh`(`GLTF_SEPARATE` + 건강성/`65-bone` 검증), `export_model`, `export_fx`, `export_scene`(`.scene` + 동시 `.hfield` `hole_mask`), `export_scenario`, `ingest_raw`, `live_link`, `operators` 구축 완료
+  - **`GoldenHammer` 실전 정식 에셋 제작 & 더미 교체 (`tools/build_gh_assets_blender.py`):** 8종 `.gltf`+`.bin` 메쉬(`allied_vanguard 196t`, `earth_demon_lord 300t`, `golden_hammer 156t`, `vanguard_halberd 80t`, `boss_ash_warden 184t`, `boss_gate_breaker 196t`, `boss_mire_stalker 300t`, `zombified_levy 184t`), 3종 `.model`, 1종 `.fx`(`hammer_shockwave.fx`), 1종 `.scene`+`.hfield`(`hole_cells: 2`), 1종 `.scenario`(`crater_boss_intro.scenario`), `rig_validation_ok: true`
+  - **`mesh.ingest_raw` (CLI & MCP 7번째 도구):** `earth_demon_lord.gltf`(`2.75m`) 및 `golden_hammer.gltf`(`1.55m`) 정규화 + `1.75m` 기준 실루엣 포함 **4방향 턴어라운드 시트 PNG(`1030×582`, VVL 0/0)** 시각 검증 통과
+  - **Blender ↔ Engine Live-Link (`engine_runtime::live_link`):** TCP 4종 이벤트(`object_transform_update`, `light_update`, `fx_param_update`, `asset_exported`) 전수 수신 **`2.02~3.08 ms` 왕복(서버 처리 `4~68 µs`)**
+  - **SuperCollider `.scd` 무인 하이브리드 `.bank` 빌드:** `boss_roar_quake.bank`(`-17.79 LUFS`, `-1.00 dBTP`, `DC -7.2e-10`, Low `78.0%`/Mid `22.0%`, 진단 **0건**) + 기존 `hammer_impact.bank` 총 2개 뱅크 `Data Atlas` 검증 통과
+  - **실제 Blender 에셋 `gh_cli lookdev-shot` & `validate-campaign`:** `using_real_blender_meshes: true`, **3패스 GPU `0.050~0.060 ms`**, 골든 SSIM **`1.0000`**, 무기 소켓 스왑 SSIM **`0.9935`**, **VVL 0/0**, `55` 에셋 깨진 참조 **0건**, `UBPK 165 KB` 서명 스트리밍 통과
 - **작업 목록:**
   1. `blender_addon_v2/`: `mesh`/리그, `model`(Dual-Slot/회전 복합 콜리전·레이어 마스크·`_camera_collision`/동적 본 소켓), `effect(fx)`(Geometry Nodes 프리뷰/익스포트), `game_scene`(CPU `.hfield` 동시 추출), `scenario`(타임라인·카메라·액터 트랙) 통합 및 고수준 `re3d.*` 오퍼레이터 제공 (`data.blend` 생성/Override 체인 제거 → 순수 텍스트 `game_data` ID 참조만 유지).
   2. **`mesh.ingest_raw` 파이프라인:** 외부/AI 생성 원시 FBX/GLB → 바닥 중앙 피벗·미터 치수 정규화·자동 디시메이트·PBR 알베도/러프니스 범위 클램프·콜리전/65-bone 웨이트 전이 → **1.75m 기준 캐릭터 실루엣과 함께 찍은 4방향 인게임 셰이더 비교 시트 PNG** 자동 출력.
@@ -142,9 +183,16 @@ flowchart LR
 
 ---
 
-### Phase 5: UI 코어 · 폰트 · 순수 Rust 3D 오디오 · 실입력 자동화/워치독
+### Phase 5: UI 코어 · 폰트 · 순수 Rust 3D 오디오 · 실입력 자동화/워치독 *(완료)*
 
 - **목표:** 검증된 선언형 UI 방식을 계승하면서 순수 Rust 3D 오디오와 자동화 QA 워치독을 완성합니다.
+- **완료 검증 결과 (Exit Gate 통과):**
+  - **UI 코어 & 한글 폰트 (`sim_kits::ui_core` + `engine_render::font`):** `SlotMap` 2-Pass 레이아웃, 둥근 부모 `ClipMask`, 9-Slice, 게임패드/마우스 포커스, `query_ui_tree()` DTO, `swash 0.2.11` 기반 `NotoSansCJK-Regular.ttc` 자동 감지 + 4× 슈퍼샘플/S-커브 LUT (`engine_cli phase5-verify`: `36` 글리프 / 아틀라스 `28`종, 시각 확인 통과)
+  - **순수 Rust 3D 공간 오디오 (`engine_runtime::audio`, `vorbis_rs`):** 실제 하이브리드 `.bank`(`hammer_impact`, `boss_roar_quake`) VFS 디코딩 및 독립 패닝/감쇠 검증 통과 (`left_pan_rms: [0.2366, 0.0]`, `right_pan_rms: [1.16e-8, 0.2650]`, `far_rms: [7.24e-10, 0.0166]`)
+  - **2-Frame Ring 멀티스레딩 & 전용 Transfer Queue (`engine_runtime::platform` + `watchdog`):** `TwoFrameRenderRing::into_endpoints()` 로 데드락 없이 `Sim ↔ Render` 20프레임 파이프라이닝 + `HotReloadBridge` 이벤트 `1건` 수신, RTX 4080 SUPER 전용 Transfer Queue 패밀리 `1` 감지, `PlaytestWatchdog` `20프레임` 통과(**VVL 0/0**)
+  - **4-Lane 고속 비행/텔레포트 스트리밍 스트레스 (`80틱`, `bytes_queued: 81,920 B`):** `floor_lock_rescues: 50`, **`floor_falls: 0`**, **`transfer_stall_ms: 0.0`**, **`ram_backpressure_violations: 0`**, `loaded_cells: 39`, `placeholder_hits: 80`, **`completed: 72`**, **`swaps_completed: 72`**, **`bytes_transferred: 65,808 B`**, **`lane4_preemptions: 20`**, **`cancelled_by_epoch: 24`**, `failed: 0`, **VVL 0/0**
+  - **네트워크 롤백 & 보안 업로드 (`engine_runtime::net`):** UDP 루프백 `(Tick, PlayerId, InputFrame)` **tick 5 롤백 트리거 성공**, `verify_secure_upload` 정상 통과 및 변조 해시 거부 확인
+  - **정적 검증:** `ubuntunux-engine` 테스트 **67/67**, `GoldenHammer` 테스트 **13/13**, `fmt`/`clippy -D warnings` 경고 **0건**, 모든 `.rs` 파일 **`≤ 600 LOC`** (`37,829 LOC`, 최대 `world.rs = 600 LOC`)
 - **작업 목록:**
   1. `sim_kits::ui_core` + `engine_render::font`: `SlotMap` 2-Pass 레이아웃, **둥근 부모 렌더 영역 마스크 보존**, 3/9-Slice, 게임패드/마우스 포커스, `query.ui_tree` JSON 덤프, **`swash` 기반 한글 TTF 자동 감지 + 4× 슈퍼샘플 팽창/S-커브 LUT**, Python 프로시저럴 텍스처 스크립트 연동 유지.
   2. `engine_runtime::platform`: `winit` Swapchain 리사이즈/최소화 안전 복구, 커서 그랩 해제 훅, 멀티 게임패드 리바인딩, **`Sim ↔ Render` 2-Frame Ring 멀티스레딩 파이프라이닝 & Vulkan Dedicated Transfer Queue 무중단 스트리밍 스왑**.
@@ -156,9 +204,26 @@ flowchart LR
 
 ---
 
-### Phase 6: `studio_web` 실시간 튜닝 스튜디오 & `game_next`
+### Phase 6: `studio_web` 실시간 튜닝 스튜디오 & `game_next` *(완료)*
 
 - **목표:** Phase 1의 `Data Atlas`를 WebSocket 양방향 실시간 튜닝 보드로 확장하고 차기작 버티컬 슬라이스를 올립니다.
+- **완료 검증 결과 (Exit Gate 통과 — 전체 로드맵 Phase 0-A ~ Phase 6 완수):**
+  - **실시간 RFC 6455 WebSocket 튜닝 스튜디오 (`engine_runtime::{studio,studio_ws}` + `studio_web/` + `engine_cli studio`):** 외부 의존성 `0`개 순수 Rust HTTP+RFC 6455 WebSocket 서버(`StudioServer`), JSON Schema 자동 생성 슬라이더, 캔버스 커브 에디터, A/B 프리셋 즉시 전환, 밸런스·성능·Data Atlas 리포트 통합 보드 (`GoldenHammer` 연동 `55` 에셋 / 깨진 참조 **`0건`** / `17,843 B` HTML / `ws_roundtrip_ok: true` / `hot_reload_events: 3` / `final_generation: 6`)
+  - **차기작 범용 버티컬 슬라이스 (`crates/game_next`, "Hearth & Ruin Frontier"):** 순수 텍스트 `game_data/frontier_catalog.json`(고유 아이템 6종·제작 레시피 2종·동적 수요/공급 시장·`UtilityBrain` 5액션·`StoryletDirector` 4스토리렛·A/B 프리셋), `FrontierPlugin`(`SimPlugin`), GPU/IO-0% `domain`, 60~250fps `app`
+  - **전체 닫힌 루프 E2E (`game_next verify-e2e`, RTX 4080 SUPER, VVL 0/0):**
+    - 통합 JSON Schema **`27`종**, 카탈로그 진단 **`0건`**, 240틱 쌍둥이 **`BLAKE3` 결정론 일치** (`d024a4cc...`), `SimPlugin` **`240`회** 호출
+    - **`1,000`회 × 2프리셋 병렬 `sim-balance` (`24.42 ms`):** Preset A(`Cozy Frontier` 생존 **`99.7%`**, 승리 **`98.3%`**, 평균 골드 `468.2`, **5액션 전부 활성 `entropy 2.01 bits`**, **4스토리렛 전부 활성**: `friction 50.8%`/`warmth 28.7%`/`crisis 10.6%`/`milestone 9.9%`) vs Preset B(`Harsh Expedition` 생존 **`59.8%`**, 승리 **`86.1%`**, 평균 골드 `162.3`, `crisis 52.1%`, `entropy 1.22 bits`)
+    - **MCP 에셋 추가 & 샌드박스 검증:** `engine_cli mcp-asset texture.inspect_and_cook` + `asset.search` **`mcp_asset_added: true`**, `2` 에셋 깨진 참조 **`0건`**, `custom_texture_loaded: true`(황금빛 선스톤 오벨리스크 PNG 시각 검증 통과)
+    - **`Data Atlas`(`19,479 B`) + `studio_web`(`18,239 B`) + 라이브 WebSocket 왕복 (`hot_reload_events: 3`):** HTML 플레이스홀더 누락 **0건**
+    - **성능 · 워치독 · 골든 프레임 회귀 (3패스 Look-Dev PostFX 실행):** **`207.1 fps` (`0.048 ms` GPU)**, `PlaytestWatchdog` `60프레임` 통과, 반복 골든 **`SSIM = 1.0000`**, **VVL 0/0**
+  - **정적 검증:** `ubuntunux-engine` 테스트 **67/67**, `GoldenHammer` 테스트 **13/13**, `fmt`/`clippy -D warnings` 경고 **0건**, 모든 `.rs` 파일 **`≤ 600 LOC`** (`37,829 LOC`, 최대 `world.rs = 600 LOC`)
+- **언어 중립 서브모듈 추출 준비 완료 (`ubuntunux_asset_manager` 계약):**
+  - `cook_shd/export.rs`: `<shader>.spv` + `<shader>.reflect.json` 디스크 출력(`cook-shd` CLI & MCP 8번째 도구 `shader.cook`, 13/13 스위트 출력 통과)
+  - `crates/forge_cli`: `engine_render`/`engine_runtime`/`sim_world`/`sim_kits`/`rapier3d`/`winit`/`ash` 의존성 **0%** (`cargo tree` 증명 통과)
+  - `blender_addon_v2/preview_turnaround.py` + `ingest_raw.py`: `.blend` 원본 저장(`--save-blend`) + 순수 Python 소프트웨어 4방향 `1.75m` 턴어라운드 시트 PNG (`800×480`) + `--preview-cmd` 외부 렌더러 훅
+  - `spec/`: `ASSET_FORMAT_SPEC.md`(Additive-Only 스키마/서브모듈 운영 규칙 + `UBPK` v1/`DDS` DX10/`.hfield`/`.reflect.json` 바이트 명세), `schemas/` `26`종, `golden_fixtures/` `33 KB` — Rust(`forge_cli verify-golden`) 및 순수 Python stdlib(`spec/verify_cross_lang.py`) 교차 검증 통과
+- **검증 아티팩트 로컬 `tmp/` 보관 · 자동 정리 완료 (`StoneAge` 동일 방식):**
+  - `tools/cleanup_tmp_runs.py` + `tools/verify_engine.py` + `run_test.sh`: `tmp/<YYYYMMDD_HHMMSS>_<tag>/` 날짜별 보관 및 기간(`7일`)·개수(`20개`)·용량(`500 MB`) 자동 정리(`min_keep=1`, 심볼릭 링크/비정형 폴더 보호, `--dry-run`, `--self-test`), CLI 기본 출력 경로 `tmp/latest/...` 전환, 양쪽 `.gitignore` `tmp/` 등록
 - **작업 목록:**
   1. `studio_web/`: JSON Schema 자동 생성 슬라이더·커브 에디터, A/B 프리셋 즉시 전환 보드, 밸런스·성능 리포트 통합.
   2. `crates/game_next`: 차기작 고유 아이템·경제·전투/생활 규칙·`UtilityBrain` 액션·스토리렛을 순수 텍스트 `game_data` + `domain` 모듈로 작성.

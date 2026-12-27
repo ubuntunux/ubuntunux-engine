@@ -117,6 +117,63 @@ pub enum DebugPrimitive {
     },
 }
 
+/// First-class 2D / HD-2D sprite draw command (`ADR-008`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Sprite2dDrawCmd {
+    pub position_xy: [f32; 2],
+    pub size_xy: [f32; 2],
+    pub uv_rect: [f32; 4],
+    pub color_rgba: [f32; 4],
+    pub texture: AssetGuid,
+    pub z_layer: i32,
+    pub y_sort_key: f32,
+    pub pixel_snap: bool,
+}
+
+/// First-class 2D tile chunk submitted via `RenderFramePacket` (`ADR-008`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TileChunk2d {
+    pub origin_xy: [f32; 2],
+    pub tile_size_px: f32,
+    pub width: u32,
+    pub height: u32,
+    pub z_layer: i32,
+    pub tileset: AssetGuid,
+    pub tile_indices: Vec<u16>,
+}
+
+/// Early Look-Dev post-processing controls (`Phase 3`, ACES/auto-exposure/16-bit pixel art/DoF).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LookDevPostFxSettings {
+    pub exposure: f32,
+    pub auto_exposure_enabled: bool,
+    pub min_ev: f32,
+    pub max_ev: f32,
+    pub pixel_art_16bit: bool,
+    pub pixel_scale: u32,
+    pub edge_outline_strength: f32,
+    pub dof_focus_depth_rev_z: f32,
+    pub dof_aperture: f32,
+    pub fog_scattering: f32,
+}
+
+impl Default for LookDevPostFxSettings {
+    fn default() -> Self {
+        Self {
+            exposure: 1.0,
+            auto_exposure_enabled: true,
+            min_ev: -2.0,
+            max_ev: 3.5,
+            pixel_art_16bit: false,
+            pixel_scale: 3,
+            edge_outline_strength: 0.35,
+            dof_focus_depth_rev_z: 0.02,
+            dof_aperture: 0.0,
+            fog_scattering: 0.25,
+        }
+    }
+}
+
 /// Immutable frame extraction packet decoupling Layer 1 simulation from Layer 2 rendering.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RenderFramePacket {
@@ -129,4 +186,12 @@ pub struct RenderFramePacket {
     pub skin_matrices: Vec<[[f32; 4]; 4]>,
     pub ui_primitives: Vec<UiDrawCmd>,
     pub debug_primitives: Vec<DebugPrimitive>,
+    #[serde(default)]
+    pub sprites_2d: Vec<Sprite2dDrawCmd>,
+    #[serde(default)]
+    pub tile_chunks_2d: Vec<TileChunk2d>,
+    #[serde(default)]
+    pub lookdev: LookDevPostFxSettings,
+    #[serde(default)]
+    pub halton_jitter_px: [f32; 2],
 }

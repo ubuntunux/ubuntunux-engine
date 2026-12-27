@@ -5,10 +5,13 @@ members = [
     "crates/core_math",
     "crates/core_schema",
     "crates/sim_world",
+    "crates/sim_kits",
     "crates/engine_pipeline",
     "crates/engine_render",
     "crates/engine_runtime",
     "crates/engine_cli",
+    "crates/forge_cli",
+    "crates/game_next",
 ]
 
 [workspace.package]
@@ -30,26 +33,43 @@ ash = { version = "0.38", default-features = false, features = ["loaded", "debug
 ash-window = "0.13"
 blake3 = "1.8"
 clap = { version = "4.6", features = ["derive"] }
+crossbeam-channel = "0.5"
 ctrlc = { version = "3.5", features = ["termination"] }
 ddsfile = "0.6"
+ed25519-dalek = { version = "2.2", default-features = false, features = ["fast", "std", "zeroize"] }
 gltf = { version = "1.4", default-features = false, features = ["extras", "names"] }
+gpu-allocator = { version = "0.28", default-features = false, features = ["std", "vulkan"] }
 hecs = { version = "0.11", features = ["macros"] }
+hound = "3.5"
 image = { version = "0.25", default-features = false, features = ["png"] }
+lz4_flex = { version = "1.0", default-features = false, features = ["std"] }
 nalgebra = { version = "0.35", features = ["serde-serialize"] }
 nalgebra-glm = "0.21"
+notify = "8.2"
+rapier3d = "0.36"
 raw-window-handle = "0.6"
+rayon = "1.12"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pki-types = "1.16"
+rusty_dds = { version = "0.11.6", default-features = false, features = ["encode", "simd"] }
 schemars = "1.2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 slotmap = { version = "1.1", features = ["serde"] }
 spirq = "1.3"
+swash = "0.2"
 thiserror = "2.0"
+vorbis_rs = "0.5"
+webpki-roots = "1.0"
 winit = { version = "0.30", features = ["rwh_06"] }
+zstd = { version = "0.14", default-features = false }
 
 core_ids = { path = "crates/core_ids" }
 core_math = { path = "crates/core_math" }
 core_schema = { path = "crates/core_schema" }
 sim_world = { path = "crates/sim_world" }
+sim_kits = { path = "crates/sim_kits" }
 engine_pipeline = { path = "crates/engine_pipeline" }
 engine_render = { path = "crates/engine_render" }
 engine_runtime = { path = "crates/engine_runtime" }

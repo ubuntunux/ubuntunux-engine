@@ -11,8 +11,8 @@ pub use coords::{
     HALF_PI, TWO_PI, WORLD_FRONT, WORLD_RIGHT, WORLD_UP, check_arrival_with_radius,
     convert_gltf_bone_trs_rh_to_lh, convert_gltf_static_matrix_rh_to_lh,
     decompose_pitch_yaw_roll_yzx, degree_to_radian, euler_yzx_to_quaternion,
-    extract_orthonormal_axes, get_max, get_min, get_norm_xz, halton_2d, hammersley_2d, lerp,
-    lerp_radian, look_at_lh, make_normalize_xz, make_rotation_matrix_yzx, make_vector_xz,
+    extract_orthonormal_axes, get_max, get_min, get_norm_xz, halton_2_3, halton_2d, hammersley_2d,
+    lerp, lerp_radian, look_at_lh, make_normalize_xz, make_rotation_matrix_yzx, make_vector_xz,
     normalized_diff_radian, orthographic_lh_reverse_z_vk, perspective_lh_reverse_z_vk,
     quaternion_to_euler_yzx, radian_to_degree, radical_inverse, radical_inverse_base2,
     safe_normalize,
@@ -156,5 +156,23 @@ mod tests {
         let json = serde_json::to_string(&tf).unwrap();
         let decoded: Transform = serde_json::from_str(&json).unwrap();
         assert_eq!(tf, decoded);
+    }
+
+    #[test]
+    fn ortho_reverse_z_and_halton_2_3_match_vulkan_conventions() {
+        let proj = orthographic_lh_reverse_z_vk(-10.0, 10.0, -5.0, 5.0, 0.5, 50.0);
+        let p_near = proj * Vec4::new(0.0, 0.0, 0.5, 1.0);
+        let p_far = proj * Vec4::new(0.0, 0.0, 50.0, 1.0);
+        let p_top = proj * Vec4::new(0.0, 5.0, 1.0, 1.0);
+        assert!(approx_eq(p_near.z / p_near.w, 1.0, 1e-5));
+        assert!(approx_eq(p_far.z / p_far.w, 0.0, 1e-5));
+        assert!(p_top.y / p_top.w < 0.0, "Vulkan Y must be flipped");
+
+        for idx in 0..16 {
+            let [jx, jy] = halton_2_3(idx);
+            assert!((-0.5..=0.5).contains(&jx));
+            assert!((-0.5..=0.5).contains(&jy));
+        }
+        assert_eq!(halton_2_3(0), [0.0, (1.0 / 3.0) - 0.5]);
     }
 }

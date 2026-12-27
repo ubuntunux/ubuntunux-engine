@@ -3,15 +3,50 @@
 //!
 //! Strictly `unsafe_code = "forbid"`.
 
+mod audio;
+mod bridge;
 mod clock;
+mod live_link;
+mod net;
+mod platform;
 mod runner;
+mod runner_types;
 mod shutdown;
+mod studio;
+mod studio_ws;
 mod vfs;
+mod watchdog;
+mod watcher;
 
+pub use audio::{
+    AudioBus, AudioBusVolumes, AudioRuntimeError, DecodedAudioClip, MixTelemetry,
+    SpatialAudioEngine3D, SpatialAudioInstance, decode_ogg_bytes, load_bank_from_vfs,
+};
+pub use bridge::HotReloadBridge;
 pub use clock::{FixedTimestepClock, monotonic_now};
-pub use runner::{InputEvent, LoopConfig, RuntimeApp, RuntimeError, RuntimeKey, run_engine_loop};
+pub use live_link::{LiveLinkAck, LiveLinkMessage, LiveLinkServer};
+pub use net::{
+    NetError, NetInputPacket, RollbackNetAdapter, UdpLoopbackPeer, verify_secure_upload,
+};
+pub use platform::{
+    CursorGrabController, GamepadAction, GamepadRebindMap, SwapchainRecoveryState,
+    TransferQueueCoordinator, TwoFrameRenderRing,
+};
+pub use runner::run_engine_loop;
+pub use runner_types::{InputEvent, LoopConfig, RuntimeApp, RuntimeError, RuntimeKey};
 pub use shutdown::{LifecyclePhase, RunMode, RunSummary, ShutdownController, ShutdownReason};
-pub use vfs::LocalFsProvider;
+pub use studio::{
+    StudioCurve, StudioCurvePoint, StudioPreset, StudioServer, StudioStateSnapshot, StudioWsMessage,
+};
+pub use studio_ws::{WsFrame, read_ws_frame, write_ws_frame, ws_client_connect};
+pub use vfs::{
+    AssetPlaceholderBank, AssetSlot, CameraMotionCone, CdnTelemetry, FourLaneLoader,
+    FourLaneMetrics, HttpCdnConfig, HttpCdnStreamCache, L2PriorityQueue, L3CacheConfig,
+    L3CacheStats, L3DiskCache, LocalFsProvider, PakBuilder, PakChunkProvider, PlaceholderKind,
+    StreamRequest, compress_bounded, decompress_bounded, verify_signed_manifest_bytes,
+};
+pub use watchdog::{PlaytestWatchdog, WatchdogFrameSample, WatchdogReport, WatchdogThresholds};
+pub use watcher::AutoCookWatcher;
 
 #[cfg(test)]
 mod tests {

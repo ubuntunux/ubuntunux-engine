@@ -5,14 +5,23 @@ mod components;
 mod entity_map;
 mod extract;
 mod flight_recorder;
+mod hybrid;
 mod registry;
+mod replay;
+mod schedule;
 mod snapshot;
 mod world;
 
 pub use components::{ActorMeta, LinearVelocity, PrevTransform, RenderMeshBinding};
 pub use extract::camera_relative_transform_matrix;
 pub use flight_recorder::{DEFAULT_FLIGHT_RECORDER_CAPACITY, FlightRecorder};
+pub use hybrid::{
+    BehaviorRegistry, CosmeticEffect, CosmeticWorld, InputBuffer, InputFrame, RelationKind,
+    RelationTable, SmartObjectAffordance, TuningParam, TypedResources, parallel_gather_apply,
+};
 pub use registry::{ComponentRegistry, ComponentRegistryError};
+pub use replay::{ReplayBundle, TickComponentDiff, replay_and_diff};
+pub use schedule::{SimPhase, SimPlugin, SimSchedule, SimSystem, SystemStats};
 pub use snapshot::{DryRunReport, WorldSnapshot};
 pub use world::{SimConfig, SimWorld};
 

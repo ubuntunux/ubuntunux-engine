@@ -20,3 +20,6 @@ rustc-ice-*.txt
 .idea/
 /out/
 /schemas_out/
+
+# Local automated verification and playtest outputs
+tmp/
