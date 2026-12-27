@@ -246,3 +246,20 @@ flowchart LR
   - `engine_cli asset-layers --strict`: 엔진 단독 **`9`개 에셋(깨진 참조 `0`, 예상치 못한 덮어쓰기 `0`)**, `GoldenHammer` 스택 **`63`개(`golden_hammer: 54`, `ubuntunux-engine: 9`, 깨진 참조 `0`, 덮어쓰기 `0`)**
   - Blender 5.3.1 연산자 스모크 테스트 통과(미저장/`../escape.gltf`/`shaders/x.gltf` 차단) 및 `GoldenHammer` 재빌드 diff **`DIFF_CLEAN: IDENTICAL`**
   - `spec/schemas/` Additive-Only 확인(`AssetLayerManifest.schema.json` 1개만 추가, 총 `27`종) · `forge_cli verify-golden` & `verify_cross_lang.py` 통과
+
+---
+
+### Post-Phase 6: Closed-Loop Procedural Audio (`ADR-013`) & Deterministic Packaging *(완료)*
+
+- **목표:** `StoneAge`의 폐루프 SuperCollider NRT + Python 음향 감사/폴리싱 파이프라인을 엔진 공통 규약(`ADR-013`)으로 이식하고, 호스트 게임 배포(`.zip`) 시 레이어 평탄화와 사전 컴파일 SPIR-V 번들링을 지원합니다.
+- **구현 항목:**
+  1. `core_schema::cooking` & `engine_pipeline::cook_audio`: `AudioLayerSpec.params: Option<serde_json::Value>` 및 `HybridAudioBankSpec.category: Option<String>` Additive-Only 추가, `render_scd_nrt_with_params`(`SC_PARAMS_JSON` 임시 파일 전달/정리).
+  2. `tools/audio/`: `dsp_core.py`(레벨 보존형 `polish_audio` 추가), `sc_pipeline.py`(`SC_OUT_WAV`/`SC_PARAMS_JSON`, `bank` 서브커맨드: SC NRT → Critic → Polish → Rust `cook-audio` → Stage 4b 감사 → 원자적 커밋), `audit_audio.py`(레이어 인식 감사기), `templates/_template_nrt.scd`, `tests/test_dsp_core.py`(5종 단위 테스트).
+  3. `tools/verify_engine.py`: `audio_dsp_unittest`(quick+full), `sc_pipeline_self_test`(full) 통합 및 `--self-test` 갱신.
+  4. `spec/ASSET_FORMAT_SPEC.md` §3.4 & `spec/schemas/HybridAudioBankSpec.schema.json`: Additive-Only 스키마 동기화.
+- **완료 검증 결과:**
+  - `ubuntunux-engine` 정적 검증(`fmt`/`clippy -D warnings`/`cargo test --workspace`) 경고/실패 **0건**, 전체 `.rs` **`≤ 600 LOC`**
+  - `python3 -m unittest discover -s tools/audio/tests -t tools/audio` **`5/5` 통과 (`0.030s`)**, `sc_pipeline.py --self-test` 통과(음성 사례 `+31.3 dB @ 2799 Hz` `metallic_ringing` 검출 / 양성 사례 `-22.0 LUFS` 통과)
+  - `spec/schemas/` Additive-Only 확인(`HybridAudioBankSpec.schema.json`만 `params`/`category` 추가) · `forge_cli verify-golden` & `spec/verify_cross_lang.py` 통과
+  - 호스트(`GoldenHammer`) 실전 검증: `boss_roar_quake`(`creature`: `-16.21 LUFS`, `-0.90 dB peak`, `6.43 dB` spike), `hammer_impact`(`sfx`: 더미 `hammer_transient.wav`를 `hammer_transient.scd`로 교체 후 `-15.73 LUFS`, `-1.12 dB peak`, `10.81 dB` spike) 모두 `audit_audio.py` **PASS**, `GoldenHammer` `./run_test.sh --profile full --static --build` **`30/30` 통과**(`28.3s`)
+  - 배포 패키징 검증(`GoldenHammer/deploy.py`): Linux + Windows(`x86_64-pc-windows-gnu`, `+crt-static`) 동시 빌드 성공, `dist/GoldenHammer.zip` **`13.71 MB` (`14,376,640 B`, `77`파일)**, 압축 해제 후 `./gh_app --mode headless --max-frames 30` **`shader_source: "precompiled_spirv"`, `validation_errors: 0`**, `wine gh_app.exe --help` **PASS**

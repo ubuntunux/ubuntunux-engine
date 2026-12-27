@@ -149,6 +149,21 @@ def build_steps(
                 None,
             ),
             (
+                "audio_dsp_unittest",
+                [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "discover",
+                    "-s",
+                    "tools/audio/tests",
+                    "-t",
+                    "tools/audio",
+                ],
+                ENGINE_ROOT,
+                None,
+            ),
+            (
                 "check_shaders",
                 [str(engine_cli), "check-shaders", "--shaders-dir", str(ENGINE_ROOT / "shaders")],
                 ENGINE_ROOT,
@@ -211,6 +226,16 @@ def build_steps(
                     run_dir / "studio_test.json",
                 ),
                 (
+                    "sc_pipeline_self_test",
+                    [
+                        sys.executable,
+                        str(ENGINE_ROOT / "tools" / "audio" / "sc_pipeline.py"),
+                        "--self-test",
+                    ],
+                    ENGINE_ROOT,
+                    None,
+                ),
+                (
                     "game_next_verify_e2e",
                     [
                         str(game_next),
@@ -234,8 +259,10 @@ def run_self_test() -> int:
     full_names = [s[0] for s in build_steps("full", fake_dir, True, True)]
     assert "check_shaders" in quick_names and "verify_cross_lang" in quick_names, quick_names
     assert "asset_layers" in quick_names and "blender_addon_unittest" in quick_names, quick_names
+    assert "audio_dsp_unittest" in quick_names and "sc_pipeline_self_test" not in quick_names, quick_names
     assert "phase5_verify" not in quick_names, quick_names
     assert "engine_fmt" in full_names and "game_next_verify_e2e" in full_names, full_names
+    assert "audio_dsp_unittest" in full_names and "sc_pipeline_self_test" in full_names, full_names
     print("OK: verify_engine self-test passed.")
     return 0
 

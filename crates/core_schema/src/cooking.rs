@@ -98,6 +98,9 @@ pub struct AudioLayerSpec {
     pub gain_db: f32,
     #[serde(default)]
     pub offset_ms: f32,
+    /// Optional JSON parameters passed to SuperCollider NRT via `SC_PARAMS_JSON`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<serde_json::Value>,
 }
 
 /// Hybrid audio bank recipe combining recorded/procedural Foley with SuperCollider `.scd` NRT.
@@ -107,6 +110,9 @@ pub struct HybridAudioBankSpec {
     pub looping: bool,
     pub target_lufs: f32,
     pub true_peak_ceiling_dbtp: f32,
+    /// Optional acoustic critic category (`ambient`, `creature`, `vocal`, `sfx`, `ui`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
     pub layers: Vec<AudioLayerSpec>,
 }
 

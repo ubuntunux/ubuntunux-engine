@@ -3,7 +3,7 @@
 이 저장소에서 수행하는 모든 작업은 아래 **작업 완료 4단계 게이트**와 **핵심 아키텍처 불변식**을 반드시 준수합니다.
 
 상세 설계 및 로드맵은 다음 문서를 기준으로 합니다.
-- 아키텍처 설계서: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (ADR-001 ~ ADR-012 포함)
+- 아키텍처 설계서: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (ADR-001 ~ ADR-013 포함)
 - 상세 구현 계획서: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 
 ---
@@ -77,3 +77,4 @@
 - **ADR-010:** 3계층 스트리밍 캐시(`L3 Disk CAS` ↔ `L2 Epoch 취소·예측 큐` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`) + 4-Lane 로딩(바닥 안전 락 포함) + 무튀김 LOD(`SSE ±10%`, `STBN` 디더 크로스페이드, `CDLOD` 모핑, `meshopt` `LOD0..3`/`HLOD`/Octahedral Impostor)
 - **ADR-011:** AI 자가 검증 · 감각/재미 텔레메트리 · 시간 여행 디버깅 — Black-Box `FlightRecorder` 링버퍼 & `replay-debug` 1틱 Diff, `TemporalFilmstrip`(`3×4` 시트 PNG + 2D `EntityId` BBox JSON + 디버그 AOV), `ImpactSync`(±16~33ms)/`LocomotionFeel`(`foot_skate`), `PersonaPlaytestBot` & `FunProxyReport`(Action Entropy, Tension Wave, 불합리함 검출)
 - **ADR-012:** 에셋 레이어 오버레이 & 레이어 고정 Blender 익스포트 — `asset_layer.json` 기반 무복사 `[game, engine]` 스택, `allowed_overrides` 허용 목록 검증, 배포 시점 `PakBuilder::build_from_vfs` 병합, `blender_addon_v2/asset_layer.py` 소유 레이어 내부 익스포트 격리 (엔진 기본 에셋은 `assets/<domain>/engine/...` 네임스페이스 유지, 다른 레이어로 복사/익스포트 금지)
+- **ADR-013:** 폐루프 프로시저럴 오디오 파이프라인 — `supercollider-mcp`는 Stage 0(오디션/프로토타이핑) 전용이며, 최종 진실 원천은 `SC_OUT_WAV`/`SC_PARAMS_JSON` 계약의 `.scd` NRT 레시피입니다. 모든 오디오 뱅크는 `tools/audio/sc_pipeline.py bank`(SC NRT → Python Critic → `.scd` 전용 수정 → 레벨 보존 `polish_audio` → Rust `cook-audio` LUFS/OGG/`.bank` → Stage 4b 사후 코덱 감사) 및 `tools/audio/audit_audio.py`를 통과해야 하며, `--allow-tonal`은 `vocal`/`ui`에만 허용하고 3D 원샷 SFX는 드라이(dry) 출력을 유지합니다.

@@ -67,9 +67,12 @@ ubuntunux_asset_manager/          # 전 언어 공용 서브모듈 (Rust/Haskell
 - `heights` (`f32[width * height]`, row-major `gz * width + gx`)
 - `hole_mask` (`bool[width * height]`, `true`이면 구멍/동굴 입구 → `sample_height`는 `None`)
 
-### 3.4 도메인 JSON: `.model`, `.fx`, `.scene`, `.scenario`, `.matinst`
+### 3.4 도메인 JSON: `.model`, `.fx`, `.scene`, `.scenario`, `.matinst`, `.bank.json`
 - `GLTF_SEPARATE` (`.gltf` + `.bin`) 표준 메쉬를 논리 경로로 참조합니다.
 - 모든 파일은 `schemas/*.schema.json` 및 `golden_fixtures/`와 호환됩니다.
+- **하이브리드 오디오 뱅크 명세 (`HybridAudioBankSpec.schema.json`, `ADR-013` Additive-Only 필드):**
+  - `category?: string | null` — 음향 감사 카테고리(`"ambient" | "creature" | "vocal" | "sfx" | "ui"`).
+  - `layers[].params?: any` — SuperCollider NRT 레시피에 `SC_PARAMS_JSON` 환경 변수(임시 JSON 파일)로 전달되는 선택적 튜닝 파라미터 객체.
 
 ### 3.5 아카이브: `UBPK` v1 (`<name>.ubpk`, little-endian)
 ```text

@@ -1,6 +1,6 @@
 # ubuntunux-engine 아키텍처 설계서 (v2.3)
 
-본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(**ADR-001 ~ ADR-012**), **엔진 9개 도메인 크레이트 + 차기작 `game_next` 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, **런타임 플러그인/전략 핫스왑**, **3계층 스트리밍 캐시 · 4-Lane 로딩 · 무튀김(Zero-Pop) LOD**, **`StoneAge` 진화형 NPC AI 6대 서브시스템**, **AI 자가 플레이 · 감각/재미 텔레메트리 · 시간 여행 디버깅(`ADR-011`)**, **에셋 레이어 오버레이(`ADR-012`)**를 정의합니다.
+본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(**ADR-001 ~ ADR-013**), **엔진 9개 도메인 크레이트 + 차기작 `game_next` 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, **런타임 플러그인/전략 핫스왑**, **3계층 스트리밍 캐시 · 4-Lane 로딩 · 무튀김(Zero-Pop) LOD**, **`StoneAge` 진화형 NPC AI 6대 서브시스템**, **AI 자가 플레이 · 감각/재미 텔레메트리 · 시간 여행 디버깅(`ADR-011`)**, **에셋 레이어 오버레이(`ADR-012`)**, **폐루프 프로시저럴 오디오 파이프라인(`ADR-013`)**을 정의합니다.
 
 > **핵심 설계 대원칙: 이중 닫힌 루프 (Dual Closed-Loop)**
 > AI 에이전트가 코드와 에셋을 감으로 통째로 생성하지 않고, **① 리소스 제작·쿠킹·시각화 루프(`engine_cli mcp-asset` + `Data Atlas`)**와 **② 결정론적 시뮬레이션·렌더링 실행 루프(`engine_runtime::bridge` + Zero-Step Auto-Cook Watcher)** 양쪽 모두에서 **정량 검증 수치(JSON) + 시각/청각 지표 + Dry-run/롤백 안전장치**를 즉시 돌려받도록 설계합니다.
@@ -128,7 +128,7 @@ flowchart TD
 
 ---
 
-## 3. 확정 아키텍처 의사결정 기록 (ADR-001 ~ ADR-012)
+## 3. 확정 아키텍처 의사결정 기록 (ADR-001 ~ ADR-013)
 
 | ID | 주제 | 결정 사항 | 근거 및 영향 |
 | :--- | :--- | :--- | :--- |
@@ -144,6 +144,7 @@ flowchart TD
 | **ADR-010** | 스트리밍 캐시 · 로딩 · 무튀김 LOD | **3계층 스트리밍 캐시(`L3 Disk CAS` ↔ `L2 RAM Epoch Queue` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`) + 4-Lane 로딩 스레드 + 무튀김 LOD(`SSE ±10%` 히스테리시스 + `STBN` 디더 크로스페이드 + `CDLOD` 모핑 + `meshopt` `LOD0..3`/`HLOD`/Octahedral Impostor)** | 다운로드 스트리밍 기반 오픈월드에서 프레임 드랍(`0ms`), 대역폭/OOM 폭주, 지형 낙하, LOD 팝핑·경계 깜빡임 원천 차단 |
 | **ADR-011** | AI 자가 플레이 · 감각/재미 검증 · 시간 여행 디버깅 | **Black-Box `FlightRecorder` + `replay-debug` 1틱 시간 여행 Diff + `TemporalFilmstrip`(`3×4` 연속 타일 PNG & 2D `EntityId` BBox JSON) + `Game-Feel Telemetry`(`ImpactSync ±16~33ms`, `foot_skate`) + `PersonaPlaytestBot`(`Action Entropy`, `Tension Wave`, 불합리함 검출)** | 정적 검증과 단일 스크린샷의 한계를 넘어 멀티모달 AI가 타이밍·손맛·페이싱·복잡 버그의 인과관계를 스스로 판독·디버깅·튜닝하도록 Phase 0-B~2부터 조기 내장 |
 | **ADR-012** | 에셋 레이어 오버레이 & 레이어 고정 Blender 익스포트 | **`asset_layer.json` 선언 기반 무복사 오버레이 스택(`game → engine` DFS 우선순위) + `allowed_overrides` 허용 목록 + 배포 시점 `PakBuilder::build_from_vfs` 병합 + `blender_addon_v2/asset_layer.py` 소유 레이어 내부 익스포트 격리** | `StoneAge`식 `engine_resources` 파일 복사·git 중복 추적·`mtime` 왜곡·런타임 쿠킹을 제거하고, 엔진/게임이 각자 `assets_src/`와 `assets/`를 독립 관리·익스포트하며 충돌 없이 합성 |
+| **ADR-013** | 폐루프 프로시저럴 오디오 파이프라인 | **`Stage 0(supercollider-mcp 오디션) → Stage 1(SC NRT: SC_OUT_WAV/SC_PARAMS_JSON) → Stage 2(Python Acoustic Critic) → Stage 3(.scd 전용 수정) → Stage 4a(Python 레벨 보존 polish_audio) → Rust cook-audio(믹싱/LUFS/OGG/.bank) → Stage 4b(사후 코덱 감사) → 레이어 원자적 커밋`** | 음색/공명 결함(metallic ringing 등)을 후처리로 감추지 않고 `.scd` 단일 진실 원천에서 근본 수정하며, `supercollider-mcp`는 프로토타이핑 전용으로 격리하고 최종 LUFS/OGG/.bank 생성은 결정론적 Rust 쿠커가 담당 |
 
 ---
 
@@ -194,8 +195,9 @@ ubuntunux-engine/
 ├── shaders/                    # [Phase 3 구현 완료] slang/(common/camera.slang, passes/{static_pbr,skinned_pbr,landscape_cdlod,sprite_2d}.slang) & glsl/(postfx/{tonemap_luma,lookdev_postfx}.comp, culling/hiz_cull.comp, volumetrics/froxel_fog.comp, ocean/fft_ocean.comp)
 ├── spec/                       # [크로스-언어 계약 완료] ASSET_FORMAT_SPEC.md, schemas/(27종), golden_fixtures/(33KB), verify_cross_lang.py(Python stdlib 독립 검증기)
 ├── tools/
+│   ├── audio/                         # [ADR-013] 폐루프 프로시저럴 오디오 파이프라인 (dsp_core, sc_pipeline, audit_audio, templates/_template_nrt.scd, tests/)
 │   ├── build_engine_assets_blender.py # [ADR-012] `LayerExportContext` 기반 엔진 기본 에셋 무인 빌더
-│   └── visualize_data.py       # [Phase 1~2 구현 완료] 비-Blender 텍스트 데이터/오디오/에셋 그래프 웹 브라우저 Data Atlas 생성·서버
+│   └── visualize_data.py              # [Phase 1~2 구현 완료] 비-Blender 텍스트 데이터/오디오/에셋 그래프 웹 브라우저 Data Atlas 생성·서버
 ├── blender_addon_v2/           # [Phase 4+ 구현 완료] 5종 익스포터 + asset_layer.py(소유 레이어 격리) + ingest_raw(.blend 저장) + preview_turnaround.py(순수 Python 4방향 시트) + Live-Link
 └── studio_web/                 # [Phase 6 구현 완료] WebSocket 양방향 실시간 튜닝 슬라이더·커브 에디터·A/B 프리셋 보드·밸런스/성능/Data Atlas 통합 UI
 ```
@@ -418,5 +420,21 @@ AI가 에러 유무 확인을 넘어 **로직 원인 추적 · 모션/이펙트 
 | Blender 익스포트 | 폴더만 분리 | `blender_addon_v2/asset_layer.py`가 `.blend` 상위 `asset_layer.json`을 찾아 소유 레이어 마운트 내부로만 익스포트 제한 |
 
 - **매니페스트(`asset_layer.json`):** `schema_version = 1`, `layer_id`, `kind`(`"engine" | "game"`), `mounts`(`prefix → dir`), `source_dir`, `parents`, `allowed_overrides`. `core_schema::AssetLayerManifest`가 순수 데이터 검증(순환·중복 ID·깊이 `> 8`·`engine → game` 상속 금지)을 정의하고 Python(`blender_addon_v2/asset_layer.py`)과 동일 규칙을 공유합니다.
+- **배포 평탄화 & 사전 컴파일 SPIR-V (`deploy.py`):** 배포 시점에는 호스트 게임의 `deploy.py`가 `load_layer_stack(".")`로 `assets`/`game_data` 마운트를 단일 디렉터리로 평탄화(허용되지 않은 덮어쓰기 즉시 실패)하고, `gh_cli export-shaders`로 사전 컴파일된 `shaders/spirv/static_pbr.{vert,frag}.{spv,reflect.json}`를 동봉하여 런타임 `slangc` 의존 없이 결정론 `.zip` 아카이브로 배포합니다. 게임 런타임은 `--spirv-dir` → `./shaders/spirv/` → 개발용 `slangc` 폴백 순으로 셰이더를 해석합니다.
+
+---
+
+## 14. 폐루프 프로시저럴 오디오 파이프라인 (`ADR-013`)
+
+`StoneAge`의 `scripts/audio/` 폐루프 음향 품질 파이프라인을 엔진 공통 도구(`tools/audio/`)와 `engine_pipeline::cook_audio`로 일반화했습니다.
+
+- **단계별 역할 분리:**
+  1. **Stage 0 (`supercollider-mcp`):** 실시간 오디션 및 프로토타이핑 전용. 최종 산출물의 단일 진실 원천은 항상 버전 관리되는 `.scd` NRT 레시피입니다.
+  2. **Stage 1 (`SC NRT`):** `SC_OUT_WAV` 및 선택적 `SC_PARAMS_JSON`(`parseYAML`) 환경 변수 계약으로 32-bit float WAV를 렌더링합니다. 모든 `var` 선언은 블록 상단에 배치하고, 고유 `oscFilePath: outPath ++ ".osc"`를 `action:`에서 삭제하며, `LeakDC.ar` 및 `0.exit`로 종료합니다.
+  3. **Stage 2 (`Python Acoustic Critic`):** `tools/audio/dsp_core.py`가 클리핑, DC 오프셋, 무음, 대역 밸런스, `metallic_ringing` 톤 스파이크 등을 카테고리(`ambient`/`creature`/`vocal`/`sfx`/`ui`)별 기준으로 정량 판정합니다.
+  4. **Stage 3 (`.scd` 전용 근본 수정):** Stage 2 실패 시 후처리 필터나 억지 마스킹 대신 `.scd` 합성 레시피 자체를 수정해 재렌더링합니다. (`--allow-tonal` 예외는 `vocal`/`ui` 카테고리에만 허용하며, 3D 원샷 SFX는 드라이(dry) 출력을 유지합니다.)
+  5. **Stage 4a (`Python polish_audio`):** LUFS 게인 조정을 포함하지 않는 레벨 보존형 폴리싱(`is_loop`, 크로스페이드, 공간감 옵션, 피크 실링 `-1.0 dB`).
+  6. **Rust `engine_pipeline::cook_audio`:** 다중 레이어 믹싱, 최종 LUFS 정규화, OGG Vorbis 인코딩, 런타임 `.bank` JSON 메타데이터 생성을 결정론적으로 수행합니다(`HybridAudioBankSpec.category`, `AudioLayerSpec.params` 선택 필드 지원).
+  7. **Stage 4b (사후 코덱 감사 & 원자적 커밋):** 인코딩된 최종 `.ogg`에 대해 `dsp_core` / `audit_audio.py` 감사를 재수행하고, 통과한 경우에만 대상 레이어의 `assets/audio/` 경로에 원자적으로 교체합니다.
 - **논리 경로 불변:** 기존 `assets/...`, `game_data/...`, `shaders/...` 경로와 `AssetGuid`를 그대로 유지하며, 엔진 기본 에셋은 `assets/<domain>/engine/...` 네임스페이스를 사용합니다.
 - **레이어 스캔 & 감시:** `engine_pipeline::asset_db::scan_layered_mounts`가 우선순위 순서로 병합하고 `layer:<id>` 태그 및 크로스-레이어 의존성 별칭을 해석합니다. `engine_cli atlas` / `studio` / `asset-layers` 및 `gh_cli validate-campaign`이 동일 스캐너를 공유하며, `AutoCookWatcher::start_mounted`가 마운트 접두사별 라이브 핫리로드를 지원합니다.

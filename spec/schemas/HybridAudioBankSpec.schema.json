@@ -24,6 +24,9 @@
           "format": "float",
           "type": "number"
         },
+        "params": {
+          "description": "Optional JSON parameters passed to SuperCollider NRT via `SC_PARAMS_JSON`."
+        },
         "source_path": {
           "description": "Relative path to `.wav`/`.ogg` (for Foley) or `.scd` recipe (for SuperCollider NRT).",
           "type": "string"
@@ -41,6 +44,13 @@
   "properties": {
     "bank_id": {
       "type": "string"
+    },
+    "category": {
+      "description": "Optional acoustic critic category (`ambient`, `creature`, `vocal`, `sfx`, `ui`).",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "layers": {
       "items": {

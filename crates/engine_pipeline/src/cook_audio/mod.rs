@@ -207,6 +207,15 @@ pub fn encode_ogg_vorbis(pcm: &DecodedPcm, out_ogg: &Path) -> Result<(), AudioCo
 
 /// Renders a SuperCollider `.scd` NRT recipe headlessly using `sclang` (`SC_OUT_WAV`).
 pub fn render_scd_nrt(scd_path: &Path, out_wav: &Path) -> Result<(), AudioCookError> {
+    render_scd_nrt_with_params(scd_path, out_wav, None)
+}
+
+/// Renders a SuperCollider `.scd` NRT recipe with optional JSON parameters (`SC_PARAMS_JSON`).
+pub fn render_scd_nrt_with_params(
+    scd_path: &Path,
+    out_wav: &Path,
+    params: Option<&serde_json::Value>,
+) -> Result<(), AudioCookError> {
     let sclang = if Path::new("/usr/bin/sclang").is_file() {
         PathBuf::from("/usr/bin/sclang")
     } else {
@@ -214,16 +223,47 @@ pub fn render_scd_nrt(scd_path: &Path, out_wav: &Path) -> Result<(), AudioCookEr
     };
     let sc_cfg = std::env::temp_dir().join("ubuntunux_sc_nrt_cfg");
     let _ = fs::create_dir_all(&sc_cfg);
-    let output = Command::new(&sclang)
-        .arg(scd_path)
+    let mut cmd = Command::new(&sclang);
+    cmd.arg(scd_path)
         .env("XDG_CONFIG_HOME", &sc_cfg)
         .env("QT_QPA_PLATFORM", "offscreen")
-        .env("SC_OUT_WAV", out_wav)
-        .output()
-        .map_err(|err| AudioCookError::SuperColliderFailed {
+        .env("SC_OUT_WAV", out_wav);
+
+    let tmp_params_path = if let Some(val) = params {
+        let p = std::env::temp_dir().join(format!(
+            "ubuntunux_sc_params_{}_{}.json",
+            std::process::id(),
+            out_wav
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("layer")
+        ));
+        let bytes = serde_json::to_vec_pretty(val).map_err(|err| AudioCookError::Json {
+            path: p.display().to_string(),
+            detail: err.to_string(),
+        })?;
+        fs::write(&p, bytes).map_err(|err| AudioCookError::Io {
+            path: p.display().to_string(),
+            detail: err.to_string(),
+        })?;
+        cmd.env("SC_PARAMS_JSON", &p);
+        Some(p)
+    } else {
+        None
+    };
+
+    let output = cmd.output().map_err(|err| {
+        if let Some(p) = &tmp_params_path {
+            let _ = fs::remove_file(p);
+        }
+        AudioCookError::SuperColliderFailed {
             path: scd_path.display().to_string(),
             detail: format!("failed to spawn sclang: {err}"),
-        })?;
+        }
+    })?;
+    if let Some(p) = tmp_params_path {
+        let _ = fs::remove_file(p);
+    }
     if !output.status.success() || !out_wav.is_file() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -315,7 +355,7 @@ pub fn cook_hybrid_bank(
                     spec.bank_id,
                     std::process::id()
                 ));
-                render_scd_nrt(&src_path, &tmp_wav)?;
+                render_scd_nrt_with_params(&src_path, &tmp_wav, layer.params.as_ref())?;
                 let decoded = decode_audio_file(&tmp_wav);
                 let _ = fs::remove_file(&tmp_wav);
                 decoded?
@@ -458,11 +498,13 @@ mod tests {
             looping: false,
             target_lufs: -14.0,
             true_peak_ceiling_dbtp: -1.0,
+            category: Some("sfx".to_owned()),
             layers: vec![AudioLayerSpec {
                 kind: AudioLayerKind::TransientFoley,
                 source_path: "foley.wav".to_owned(),
                 gain_db: 0.0,
                 offset_ms: 0.0,
+                params: None,
             }],
         };
         let report = cook_hybrid_bank(&dir, &spec, &dir.join("out")).unwrap();

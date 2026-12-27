@@ -26,10 +26,11 @@
 - **진화형 NPC AI (`StoneAge @ 86d8e2d7` 6대 서브시스템):** `AgentDna`, `NeuralMemoryGraph`(8대 `AffectDrive` + `LTP`), `SelfMonitor`(원심 복사 피드백), `VolitionEvaluator`(자발적 거절/설명), 5중 융합 유틸리티 + `PlayPattern` + `Wardrobe` AI, `NpcMind` + `StoryletDirector` + 무대사 `Somatic` 계층.
 - **AI 자가 플레이 · 감각/재미 · 시간 여행 디버깅 (`ADR-011`):** Black-Box `FlightRecorder` + `replay-debug` 1틱 Diff, `TemporalFilmstrip`(`3×4` 시트 PNG + 2D `EntityId` BBox JSON), `ImpactSync`/`LocomotionFeel`(`foot_skate`), `PersonaPlaytestBot` & `FunProxyReport`(Action Entropy, Tension Wave, 불합리함 검출).
 - **에셋 레이어 오버레이 (`ADR-012`):** `asset_layer.json` 기반 무복사 `[game, engine]` 오버레이 마운트, `allowed_overrides` 허용 목록 검증, 배포 시점 `PakBuilder::build_from_vfs` 병합, `blender_addon_v2/asset_layer.py` 소유 레이어 내부 익스포트 격리.
+- **폐루프 프로시저럴 오디오 (`ADR-013`):** `supercollider-mcp`(Stage 0 오디션) → SuperCollider NRT(`SC_OUT_WAV`/`SC_PARAMS_JSON`) → Python 음향 감사(`dsp_core.py`) → `.scd` 근본 수정 → 레벨 보존형 `polish_audio` → Rust `cook-audio`(믹싱/LUFS/OGG/`.bank`) → 사후 코덱 감사(`audit_audio.py`).
 
 ## 문서
 
-- [아키텍처 설계서 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 이중 닫힌 루프, 6대 핵심 불변식, **ADR-001~012**, 엔진 9-크레이트(+ `game_next`) 토폴로지, 리소스 제작 3원화 & 웹 `Data Atlas`, 런타임 플러그인/스트리밍 LOD/진화형 NPC AI/AI 자가 검증/에셋 레이어 오버레이 규약
+- [아키텍처 설계서 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 이중 닫힌 루프, 6대 핵심 불변식, **ADR-001~013**, 엔진 9-크레이트(+ `game_next`) 토폴로지, 리소스 제작 3원화 & 웹 `Data Atlas`, 런타임 플러그인/스트리밍 LOD/진화형 NPC AI/AI 자가 검증/에셋 레이어 오버레이/폐루프 오디오 규약
 - [상세 구현 계획서 (`docs/IMPLEMENTATION_PLAN.md`)](docs/IMPLEMENTATION_PLAN.md) — Core MVP 5대 축, Phase 0-A ~ Phase 6 작업 항목(조기 Auto-Cook 핫리로드 & `Data Atlas` 반영), 자동화 완료 검증 게이트
 
 ## 현재 워크스페이스 구조 (Phase 6 완료 — 전체 로드맵 완수)
@@ -46,6 +47,7 @@ ubuntunux-engine/
 ├── assets/                     # ADR-012: 엔진 기본 런타임 에셋 (`assets/<domain>/engine/...`, 9개 파일)
 ├── assets_src/                 # ADR-012: 엔진 레이어 `.blend` 소스 규칙 안내
 ├── tools/
+│   ├── audio/                         # ADR-013: 폐루프 프로시저럴 오디오 도구 (dsp_core, sc_pipeline, audit_audio, _template_nrt.scd, tests/)
 │   ├── build_engine_assets_blender.py # ADR-012: `LayerExportContext` 기반 엔진 기본 에셋 빌더
 │   ├── cleanup_tmp_runs.py # StoneAge 방식 로컬 tmp/<YYYYMMDD_HHMMSS>_<tag>/ 자동 정리기 (7일 / 20개 / 500 MB, 최소 1개 유지)
 │   ├── verify_engine.py    # 엔진 단독 검증 러너 (`run_test.sh` 진입점)
@@ -89,6 +91,11 @@ cargo test --workspace
 cargo run --release -p engine_cli -- asset-layers --project-root . --strict \
   --resolve assets/meshes/engine/unit_cube.gltf
 python3 -m unittest discover -s blender_addon_v2/tests -t .
+
+# 폐루프 프로시저럴 오디오 파이프라인 · 감사 · 단위 테스트 (`ADR-013`)
+python3 -m unittest discover -s tools/audio/tests -t tools/audio
+python3 tools/audio/sc_pipeline.py --self-test
+python3 tools/audio/audit_audio.py --project-root .
 
 # 코드 기반 JSON Schema 덤프
 cargo run -p engine_cli -- dump-schemas
