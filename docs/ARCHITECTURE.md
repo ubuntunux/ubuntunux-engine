@@ -159,10 +159,10 @@ ubuntunux-engine/
 │   ├── [Layer 0: Foundation — OS/IO/GPU 의존성 0%, unsafe_code = "forbid"]
 │   │   ├── core_ids            # [구현 완료] Handle<T>, HandleAllocator, HandleArena, AssetGuid
 │   │   ├── core_math           # [구현 완료] LH/YZX 수학, Reversed-Z 카메라, Transform, Aabb/Obb, SeededRng
-│   │   └── core_schema         # [구현 완료] EngineCommand, EngineQuery, Diagnostic, Tuning, RenderFramePacket (+ Phase 0-B: VirtualAssetIo 읽기 전용 트레이트 경계)
+│   │   └── core_schema         # [구현 완료] EngineCommand, EngineQuery, Diagnostic, Tuning, RenderFramePacket, VirtualAssetIo/InMemoryAssetIo, Telemetry/FlightRecorder 스키마
 │   │
 │   ├── [Layer 1: Pure Sim & Gameplay Kits — GPU/Window/Audio/IO 의존성 0%]
-│   │   ├── sim_world           # [구현 완료] Hybrid SimWorld 기반 + 향후 SimPlugin/SimSchedule, BehaviorRegistry, FlightRecorder 링버퍼/리플레이 Diff, Typed Resources, RelationTable, InputFrame, Sim/Cosmetic 분리
+│   │   ├── sim_world           # [Phase 0-B 구현] Hybrid SimWorld, f64 Camera-Relative 추출, FlightRecorder 링버퍼 (+ 향후 SimPlugin/SimSchedule, BehaviorRegistry, 리플레이 Diff, Typed Resources, RelationTable, InputFrame, Sim/Cosmetic 분리)
 │   │   └── sim_kits            # [예정] 내부 모듈로 응집:
 │   │       ├── spatial         #   CPU HeightField(Hole Mask + LOD0 bilinear), Static/Dynamic BVH, ChunkCoord, WorldCellStreamer(안전 바닥 락)
 │   │       ├── physics         #   rapier3d 브릿지: 복합 회전 콜리전, 본-캡슐 히트박스, 더블버퍼 래그돌, 아이템 CCD
@@ -175,24 +175,15 @@ ubuntunux-engine/
 │   │       └── ui_core         #   SlotMap 2-Pass 위젯 트리, 둥근 부모 영역 마스크 보존, 포커스, 로컬라이제이션
 │   │
 │   ├── [Layer 2: Engine Render & Runtime Shell (Native-First)]
-│   │   ├── engine_render       # [예정] rhi / rhi_vk(Vulkan 1.3 DynamicRendering, Sync2, gpu-allocator VRAM 서브할당, Bindless, Async Transfer Queue, GpuProfiler)
-│   │   │                       #        render_graph(RenderFeature 플러그인, Camera-Relative, Hi-Z Prepass, GPU-Driven Clustered Forward+, SSE+STBN 디더/CDLOD/HLOD/Impostor, Motion Vector/Jitter),
-│   │   │                       #        capture(TemporalFilmstrip 3x4 시트, Debug AOV, 2D Screen-Space EntityId BBox JSON 역매핑),
-│   │   │                       #        passes/*(Froxel Volumetrics, DDGI-lite/GTAO, Master-Pose/소켓, SpriteBatch/TileChunk, 선택형 3DGS/RayQuery,
-│   │   │                       #                 온디맨드 RT/Mural, Emissive, PixelArt, Ocean, Atmosphere, Landscape, Grass, FX), font(한글 자동감지·4x dilation)
-│   │   └── engine_runtime      # [예정] vfs(VirtualAssetIo 구현체: L3 Disk CAS LZ4/BLAKE3 + L2 Epoch 우선순위/취소 큐 + Mip-Tail-First HTTP rustls/ed25519 + 4-Lane 로딩 & 보안 업로드),
-│   │                           #        platform(winit, 커서 그랩 해제, 멀티 게임패드), audio(kira/cpal 3D + 공간 인스턴스),
-│   │                           #        net(선택형 quinn QUIC / renet / ggrs 어댑터 슬롯), watcher(Zero-Step 자동 증분 쿠킹),
-│   │                           #        bridge(MCP/JSON-RPC/WebSocket, Blender Live-Link, 실입력 자동화/워치독, 핫리로드)
+│   │   ├── engine_render       # [Phase 0-B 구현] rhi / rhi_vk(Vulkan 1.3 DynamicRendering, Sync2, per-frame VkGpuProfiler, Swapchain), glTF/DDS 로더(VirtualAssetIo), 2D EntityId BBox, PNG readback (+ 향후 RenderGraph/Feature, gpu-allocator, Bindless, Clustered Forward+, passes/*, font)
+│   │   └── engine_runtime      # [Phase 0-B 구현] vfs(LocalFsProvider), clock(FixedTimestepClock), shutdown(5단계 Lifecycle + SIGINT), runner(headless/winit 실행 루프) (+ 향후 L3/L2/4-Lane 스트리밍, audio, net, watcher, bridge)
 │   │
 │   └── [Layer 3: Pipeline, CLI & Game]
-│       ├── engine_pipeline     # [예정] asset_db(BLAKE3 manifest/ed25519 서명/태그/역참조 DAG), cook_3d(mesh.ingest_raw/meshopt LOD0..3/HLOD/Octahedral Impostor/.hfield),
-│       │                       #        cook_tex(PBR/ORM/Mip-Tail-First BCn DDS), cook_audio(Hybrid Foley+.scd NRT/LUFS/루프 분석),
-│       │                       #        cook_shd(Slang+Compute/PostFX GLSL->SPIR-V+spirq), atlas(Data Atlas JSON/HTML 생성기)
-│       ├── engine_cli          # [Phase 0-A 구현] dump-schemas / headless-sim / inspect-fixtures (+ 향후 offscreen-shot, capture-filmstrip, replay-debug, mcp-asset, atlas, sim-balance)
+│       ├── engine_pipeline     # [Phase 0-B 구현] cook_shd(Slang+GLSL->SPIR-V+spirq 검증) (+ 향후 asset_db, cook_3d, cook_tex, cook_audio, atlas)
+│       ├── engine_cli          # [Phase 0-B 구현] dump-schemas / headless-sim / inspect-fixtures / check-shaders / offscreen-shot (+ 향후 capture-filmstrip, replay-debug, mcp-asset, atlas, sim-balance)
 │       └── game_next           # [예정] 차기작 도메인 모듈(domain, Headless 가능) + 실행 진입점(app)
 │
-├── shaders/                    # [예정: Phase 0-B] Slang(*.slang) 신규 모듈 & 검증된 GLSL(*.glsl) 병행 폴더
+├── shaders/                    # [Phase 0-B 구현] slang/(common/camera.slang, passes/static_pbr.slang) & glsl/(postfx/tonemap_luma.comp)
 ├── tools/
 │   └── visualize_data.py       # [예정: Phase 1] 비-Blender 텍스트 데이터/오디오/에셋 그래프 웹 브라우저 Data Atlas 생성·서버
 ├── blender_addon_v2/           # [예정: Phase 4] mesh/model/effect(fx)/game_scene/scenario 통합 Blender 5.3 애드온 + Live-Link
@@ -238,7 +229,7 @@ ubuntunux-engine/
 ### 5.3 프로토콜 및 프레임 추출 경계 (`core_schema`)
 - `RenderFramePacket`을 `core_schema`(Layer 0)에 두어 `sim_world`(Layer 1)가 렌더 크레이트 의존 없이 직접 생산합니다.
 - `EngineCommand`, `EngineQuery`, `Diagnostic`, `TuningParamDescriptor`, `RenderFramePacket` 모두 `schemars::JsonSchema`를 파생합니다.
-- **정밀도 진화 계획 (`Phase 0-B`):** 현재 Phase 0-A의 `DrawItem`은 원점 인근 기준 `world_matrix`/`prev_world_matrix`를 저장하지만, Phase 0-B부터는 `SimWorld::extract_render_packet`이 CPU에서 정수 `ChunkCoord` 차이 또는 `f64`로 `(entity_pos - camera_pos)`를 **먼저 뺀 뒤 `f32`로 캐스팅**한 `camera_relative_matrix` / `prev_camera_relative_matrix`를 추출합니다 (`f32` 캐스팅 후 셰이더에서 빼면 정밀도가 이미 손실되므로 금지).
+- **Camera-Relative 정밀도 규약 (Phase 0-B 적용 완료):** `DrawItem`은 `world_matrix`/`prev_world_matrix`와 함께 CPU(`sim_world::extract`)에서 `f64`로 `(entity_pos - camera_pos)`를 **먼저 뺀 뒤 `f32`로 변환**한 `camera_relative_matrix` / `prev_camera_relative_matrix`를 저장합니다 (`f32` 캐스팅 후 셰이더에서 빼면 정밀도가 손실되므로 금지).
 
 ### 5.4 결정론적 `SimWorld` 내부 구조 (`sim_world`)
 - `EntityTable`: `slotmap::SlotMap` + `EntityId ↔ hecs::Entity` + min-index 프리 리스트로 복제/스냅샷 복원 후 동일 ID·할당 순서 보장.
@@ -268,7 +259,7 @@ ubuntunux-engine/
 - **Slang-First (`shaders/slang/`):** 모든 신규 셰이더와 **`Clustered Forward+` / `Camera-Relative` / `Bindless` 기반 월드 서피스 셰이더**(PBR Static/Skinned, Landscape, Grass, Face, Stylized FX 등)는 `*.slang` → `slangc -target spirv -profile spirv_1_5 -matrix-layout-column-major` → `.spirv` + `spirq` 리플렉션 검증으로 작성합니다.
 - **패스 독립 GLSL 병행 (`shaders/glsl/`):** 기존 G-Buffer MRT에 묶이지 않은 **`StoneAge`의 Compute / LUT / Post-FX GLSL**(`Precomputed Atmosphere` LUT, `FFT Ocean` 스펙트럼/IFFT, `16-bit Pixel Art`, `ToneMapping`, `DoF`, `Font`)은 `glslangValidator -V` → `.spirv` + 동일한 `spirq` 리플렉션 검증으로 즉시 재사용합니다. (기존 G-Buffer MRT 표면 GLSL은 수식/BRDF/트라이플래너 로직만 Slang으로 이식)
 - **공통 쿠킹 불변식:** PushConstant 블록 크기 `≤ 128 bytes`, `mat3` 16B 정렬 경계, 디스크립터 바인딩 테이블 정합성 자동 검사.
-- **환경 준비 (`Phase 0-B` 첫 작업):** 시스템 Vulkan SDK(`1.3.290.0`)의 `glslangValidator`는 바로 사용 가능하며, `slangc`는 공식 릴리스 바이너리를 고정 버전으로 설치해 `SLANGC` 환경 변수/`PATH` 체크를 `engine_pipeline::cook_shd`에 포함합니다.
+- **환경 검증 (`Phase 0-B` 적용 완료):** `glslangValidator 14.3.0`(Vulkan SDK `1.3.290.0`)과 고정 버전 `slangc v2026.24.2`를 설치 완료했으며, `engine_pipeline::cook_shd`가 `SLANGC`/`GLSLANG_VALIDATOR` 환경 변수·`PATH`·로컬 설치 경로를 자동 탐색하고 `spirq 1.3.0` 리플렉션으로 검증합니다.
 
 ---
 

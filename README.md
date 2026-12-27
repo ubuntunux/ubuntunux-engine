@@ -29,7 +29,7 @@
 - [아키텍처 설계서 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 이중 닫힌 루프, 6대 핵심 불변식, **ADR-001~011**, 엔진 9-크레이트(+ `game_next`) 토폴로지, 리소스 제작 3원화 & 웹 `Data Atlas`, 런타임 플러그인/스트리밍 LOD/진화형 NPC AI/AI 자가 검증 규약
 - [상세 구현 계획서 (`docs/IMPLEMENTATION_PLAN.md`)](docs/IMPLEMENTATION_PLAN.md) — Core MVP 5대 축, Phase 0-A ~ Phase 6 작업 항목(조기 Auto-Cook 핫리로드 & `Data Atlas` 반영), 자동화 완료 검증 게이트
 
-## 현재 워크스페이스 구조 (Phase 0-A)
+## 현재 워크스페이스 구조 (Phase 0-B 완료)
 
 ```text
 ubuntunux-engine/
@@ -39,12 +39,18 @@ ubuntunux-engine/
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   └── IMPLEMENTATION_PLAN.md
+├── shaders/
+│   ├── slang/          # common/camera.slang, passes/static_pbr.slang
+│   └── glsl/           # postfx/tonemap_luma.comp
 └── crates/
     ├── core_ids/       # Layer 0: Handle<T>, HandleAllocator, HandleArena, AssetGuid
     ├── core_math/      # Layer 0: LH Y-Up, intrinsic Y-Z-X Euler, Reversed-Z, Aabb/Obb, SeededRng
-    ├── core_schema/    # Layer 0: EngineCommand, EngineQuery, Diagnostic, Tuning, RenderFramePacket
-    ├── sim_world/      # Layer 1: hecs + slotmap + ComponentRegistry 결정론적 SimWorld
-    └── engine_cli/     # Layer 3: dump-schemas, headless-sim, inspect-fixtures
+    ├── core_schema/    # Layer 0: EngineCommand, EngineQuery, Diagnostic, Tuning, RenderFramePacket, VirtualAssetIo, Telemetry/FlightRecorder
+    ├── sim_world/      # Layer 1: hecs + slotmap + ComponentRegistry 결정론적 SimWorld, Camera-Relative 추출, FlightRecorder
+    ├── engine_render/  # Layer 2: Vulkan 1.3 DynamicRendering/Sync2, glTF/DDS 로더, 프로시저럴 메쉬, 2D BBox, GpuProfiler, Swapchain
+    ├── engine_runtime/ # Layer 2: LocalFsProvider, FixedTimestepClock, ShutdownController(SIGINT/5단계), headless/winit 실행 루프
+    ├── engine_pipeline/# Layer 3: cook_shd (slangc v2026.24.2 + glslangValidator 14.3.0 -> SPIR-V + spirq 1.3.0 검증)
+    └── engine_cli/     # Layer 3: dump-schemas, headless-sim, inspect-fixtures, check-shaders, offscreen-shot
 ```
 
 ## 빠른 시작
@@ -63,6 +69,17 @@ cargo run --release -p engine_cli -- headless-sim --actors 50 --ticks 10000 --ve
 
 # StoneAge 리소스 픽스처 읽기 전용 스캔
 cargo run -p engine_cli -- inspect-fixtures --resources-dir /mnt/Workspace/StoneAge/resources
+
+# 듀얼 셰이더(Slang + GLSL) 컴파일 및 spirq 리플렉션 검증
+cargo run --release -p engine_cli -- check-shaders
+
+# 헤드리스 Vulkan 1.3 오프스크린 렌더링 (PNG + 2D BBox + GPU 타임스탬프 JSON, VVL 0 에러/경고)
+cargo run --release -p engine_cli -- offscreen-shot \
+  --mesh meshes/props/power_stone.gltf \
+  --texture textures/props/power_stone_base.dds \
+  --out-png /tmp/engine_offscreen.png \
+  --out-telemetry /tmp/engine_telemetry.json \
+  --out-bboxes /tmp/engine_bboxes.json
 ```
 
 ## 라이선스
