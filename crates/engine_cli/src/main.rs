@@ -1,4 +1,5 @@
 mod asset_db_cmd;
+mod asset_layers_cmd;
 mod atlas_cmd;
 mod cli;
 mod cook_cmd;
@@ -261,6 +262,19 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::AssetDb { action } => asset_db_cmd::run_asset_db(action),
+        Command::AssetLayers {
+            project_root,
+            prefixes,
+            resolve_paths,
+            out_json,
+            strict,
+        } => asset_layers_cmd::run_asset_layers(
+            project_root,
+            prefixes,
+            resolve_paths,
+            out_json,
+            strict,
+        ),
         Command::CookTex {
             source,
             out_dds,

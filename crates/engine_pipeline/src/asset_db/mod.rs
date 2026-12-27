@@ -1,11 +1,13 @@
 //! Content-addressed asset manifest database, multi-hop reverse dependency DAG,
 //! Ed25519 manifest signing, and atomic rollback store (`Phase 1-A`).
 
+mod layered;
 mod metadata;
 mod rollback;
 mod scanner;
 mod signing;
 
+pub use layered::{AssetOverride, LayeredScanReport, LayeredScanRequest, scan_layered_mounts};
 pub use rollback::ManifestHistoryStore;
 pub use scanner::{ScanConfig, scan_directory};
 pub use signing::{

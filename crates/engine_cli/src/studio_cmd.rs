@@ -1,7 +1,6 @@
 use anyhow::{Context, Result};
-use core_ids::AssetGuid;
-use core_schema::{AssetManifest, TuningParamDescriptor, TuningStore};
-use engine_pipeline::asset_db::{AssetDb, ScanConfig, scan_directory};
+use core_schema::{TuningParamDescriptor, TuningStore};
+use engine_pipeline::asset_db::AssetDb;
 use engine_runtime::{
     HotReloadBridge, StudioCurve, StudioCurvePoint, StudioPreset, StudioServer,
     StudioStateSnapshot, StudioWsMessage, read_ws_frame, write_ws_frame, ws_client_connect,
@@ -33,37 +32,14 @@ pub fn run_studio_cmd(
     port: u16,
     self_test: bool,
 ) -> Result<()> {
-    let mut merged = AssetManifest {
-        root_label: project_root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("project")
-            .to_owned(),
-        ..AssetManifest::default()
-    };
     let has_campaign_catalog = project_root
         .join("game_data/campaign_catalog.json")
         .is_file();
-    for sub in ["assets", "game_data"] {
-        let dir = project_root.join(sub);
-        if !dir.is_dir() {
-            continue;
-        }
-        let sub_m = scan_directory(&dir, &ScanConfig::new(sub))?;
-        for (rel, mut entry) in sub_m.entries {
-            if sub == "game_data" && rel == "combat_catalog.json" && has_campaign_catalog {
-                continue;
-            }
-            let prefixed = format!("{sub}/{rel}");
-            entry.logical_path = prefixed.clone();
-            entry.guid = AssetGuid::from_logical_path(&prefixed);
-            for dep in &mut entry.dependencies {
-                if !dep.starts_with("assets/") && !dep.starts_with("game_data/") {
-                    *dep = format!("{sub}/{dep}");
-                }
-            }
-            merged.entries.insert(prefixed, entry);
-        }
+    let (_stack, scan) =
+        crate::asset_layers_cmd::scan_project_layers(&project_root, &["assets", "game_data"])?;
+    let mut merged = scan.manifest;
+    if has_campaign_catalog {
+        merged.entries.remove("game_data/combat_catalog.json");
     }
     let db = AssetDb::from_manifest(merged.clone());
     let broken_refs = db.validate_references();

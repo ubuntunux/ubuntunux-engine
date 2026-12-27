@@ -46,6 +46,19 @@ pub enum Command {
         #[command(subcommand)]
         action: asset_db_cmd::AssetDbCommand,
     },
+    /// Inspect, scan, validate, and resolve the engine/game `asset_layer.json` overlay stack.
+    AssetLayers {
+        #[arg(long, default_value = ".")]
+        project_root: PathBuf,
+        #[arg(long = "prefix")]
+        prefixes: Vec<String>,
+        #[arg(long = "resolve")]
+        resolve_paths: Vec<String>,
+        #[arg(long)]
+        out_json: Option<PathBuf>,
+        #[arg(long)]
+        strict: bool,
+    },
     /// Audit PBR ranges, pack optional ORM, and cook PNG/pack.json to Mip-Tail-First DDS.
     CookTex {
         #[arg(long)]

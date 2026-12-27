@@ -1,6 +1,6 @@
 # ubuntunux-engine 아키텍처 설계서 (v2.3)
 
-본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(**ADR-001 ~ ADR-011**), **엔진 9개 도메인 크레이트 + 차기작 `game_next` 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, **런타임 플러그인/전략 핫스왑**, **3계층 스트리밍 캐시 · 4-Lane 로딩 · 무튀김(Zero-Pop) LOD**, **`StoneAge` 진화형 NPC AI 6대 서브시스템**, **AI 자가 플레이 · 감각/재미 텔레메트리 · 시간 여행 디버깅(`ADR-011`)**을 정의합니다.
+본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(**ADR-001 ~ ADR-012**), **엔진 9개 도메인 크레이트 + 차기작 `game_next` 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, **런타임 플러그인/전략 핫스왑**, **3계층 스트리밍 캐시 · 4-Lane 로딩 · 무튀김(Zero-Pop) LOD**, **`StoneAge` 진화형 NPC AI 6대 서브시스템**, **AI 자가 플레이 · 감각/재미 텔레메트리 · 시간 여행 디버깅(`ADR-011`)**, **에셋 레이어 오버레이(`ADR-012`)**를 정의합니다.
 
 > **핵심 설계 대원칙: 이중 닫힌 루프 (Dual Closed-Loop)**
 > AI 에이전트가 코드와 에셋을 감으로 통째로 생성하지 않고, **① 리소스 제작·쿠킹·시각화 루프(`engine_cli mcp-asset` + `Data Atlas`)**와 **② 결정론적 시뮬레이션·렌더링 실행 루프(`engine_runtime::bridge` + Zero-Step Auto-Cook Watcher)** 양쪽 모두에서 **정량 검증 수치(JSON) + 시각/청각 지표 + Dry-run/롤백 안전장치**를 즉시 돌려받도록 설계합니다.
@@ -13,8 +13,12 @@
 
 | 업스트림 저장소 | 감사 일자 | 기준선 커밋 SHA (로컬/원격 일치) | Rust 소스 규모 |
 | :--- | :---: | :--- | :---: |
-| `RustEngine3D` | `2026-12-27` | `aa6dab07` (`aa6dab07e6e883c62c1cee9deabe77c1bd4902ca`) | `67,047 LOC` |
-| `StoneAge` | `2026-12-27` | `757dbecf` (`757dbecf82cf2fe7bb8d6f4a0ed5649a56432e58`) | `174,878+ LOC` (1st-pass polishing + visual item/animal/scene polish) |
+| `RustEngine3D` | `2026-12-27` | `33629d9` (`aa6dab0` 이후 오디오/바다/동굴 갱신) | `68,221 LOC` |
+| `StoneAge` | `2026-12-27` | `510c9432` (`51fce9f0` · `757dbecf` 이후 오디오/바다/동굴 갱신) | `175,658 LOC` |
+
+**리소스 레이어 서브시스템 재감사 메모 (`2026-12-27`):**
+- `StoneAge`/`RustEngine3D`는 개발·deploy 시 `RustEngine3D/engine_resources`를 `resources/engine_resources`(410개 파일 git 추적)로 `mtime` 기준 복사하고 `resources.txt` 기반 게임 우선 오버라이드, 엔진→게임 텍스처 쿠킹, `HashMap` 기반 셰이더 컴파일을 수행함을 확인.
+- `ubuntunux-engine`은 파일 복사·`mtime`·런타임 쿠킹·비결정 순회 부작용을 제거하기 위해 **`asset_layer.json` 기반 무복사 오버레이 마운트 & 레이어 고정 Blender 익스포트(`ADR-012`)**로 재설계.
 
 **`2026-12-20` → `2026-12-27` 주요 변경 사항 (반영 완료):**
 - **`rapier3d = "0.36"` 물리 서브시스템 신설** (`RustEngine3D/src/physics/{world,ragdoll,collision_shape,coord,debug_draw}.rs`): 회전 복합 콜리전·레이어 마스크(`_camera_collision`), 이중선형 LOD0 `HeightField`, 본-캡슐 히트박스, 속도 게이트 CCD 및 완만한 경사 구름 저항, 제로-할당 더블버퍼 래그돌 솔버(적응형 이터레이션, CoM 토크/채찍질/바운스, 동결 래그돌 재동기화 스킵, 분리된 IK 팔로워 잠금)
@@ -124,7 +128,7 @@ flowchart TD
 
 ---
 
-## 3. 확정 아키텍처 의사결정 기록 (ADR-001 ~ ADR-011)
+## 3. 확정 아키텍처 의사결정 기록 (ADR-001 ~ ADR-012)
 
 | ID | 주제 | 결정 사항 | 근거 및 영향 |
 | :--- | :--- | :--- | :--- |
@@ -139,6 +143,7 @@ flowchart TD
 | **ADR-009** | 확장성 & 런타임 동적 재구성 | **고정 페이즈 `SimPlugin`/`SimSchedule` + `BehaviorRegistry` 전략 핫스왑 + `RenderFeature` 선언형 그래프 노드 + 세대 캐시형 `TuningParam<T>`** (`dlopen` `.dll`/`.so` 핫로드 미채택) | Rust ABI 불안정·`TypeId` 붕괴·`unsafe` 위반·Data-Only 보안 침해 없이 런타임 시스템 ON/OFF, 이동/카메라/AI 전략 교체, 패스 재컴파일, 파라미터·SPIR-V 즉시 핫리로드 달성 |
 | **ADR-010** | 스트리밍 캐시 · 로딩 · 무튀김 LOD | **3계층 스트리밍 캐시(`L3 Disk CAS` ↔ `L2 RAM Epoch Queue` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`) + 4-Lane 로딩 스레드 + 무튀김 LOD(`SSE ±10%` 히스테리시스 + `STBN` 디더 크로스페이드 + `CDLOD` 모핑 + `meshopt` `LOD0..3`/`HLOD`/Octahedral Impostor)** | 다운로드 스트리밍 기반 오픈월드에서 프레임 드랍(`0ms`), 대역폭/OOM 폭주, 지형 낙하, LOD 팝핑·경계 깜빡임 원천 차단 |
 | **ADR-011** | AI 자가 플레이 · 감각/재미 검증 · 시간 여행 디버깅 | **Black-Box `FlightRecorder` + `replay-debug` 1틱 시간 여행 Diff + `TemporalFilmstrip`(`3×4` 연속 타일 PNG & 2D `EntityId` BBox JSON) + `Game-Feel Telemetry`(`ImpactSync ±16~33ms`, `foot_skate`) + `PersonaPlaytestBot`(`Action Entropy`, `Tension Wave`, 불합리함 검출)** | 정적 검증과 단일 스크린샷의 한계를 넘어 멀티모달 AI가 타이밍·손맛·페이싱·복잡 버그의 인과관계를 스스로 판독·디버깅·튜닝하도록 Phase 0-B~2부터 조기 내장 |
+| **ADR-012** | 에셋 레이어 오버레이 & 레이어 고정 Blender 익스포트 | **`asset_layer.json` 선언 기반 무복사 오버레이 스택(`game → engine` DFS 우선순위) + `allowed_overrides` 허용 목록 + 배포 시점 `PakBuilder::build_from_vfs` 병합 + `blender_addon_v2/asset_layer.py` 소유 레이어 내부 익스포트 격리** | `StoneAge`식 `engine_resources` 파일 복사·git 중복 추적·`mtime` 왜곡·런타임 쿠킹을 제거하고, 엔진/게임이 각자 `assets_src/`와 `assets/`를 독립 관리·익스포트하며 충돌 없이 합성 |
 
 ---
 
@@ -178,16 +183,20 @@ ubuntunux-engine/
 │   │   └── engine_runtime      # [Phase 6 구현 완료] vfs(LocalFs, UBPK Pak, L3 CAS, TLS 1.3 CDN, L2 Epoch Queue, 4-Lane Loader), watcher(notify+BLAKE3 Auto-Cook), bridge(HotReloadBridge), live_link(TCP), studio/studio_ws(HTTP+RFC 6455 WebSocket 튜닝 서버), platform(Swapchain 복구/커서 그랩/리바인드/TwoFrameRenderRing/TransferQueueCoordinator), audio(vorbis_rs 3D 공간 오디오+.bank), net(RollbackNetAdapter/UDP 루프백/보안 업로드), watchdog(PlaytestWatchdog), clock, shutdown, runner
 │   │
 │   └── [Layer 3: Pipeline, CLI & Game]
-│       ├── engine_pipeline     # [Phase 3+ 구현 완료] asset_db(rayon+BLAKE3, 역참조 DAG, Ed25519 서명, 롤백), cook_3d(.hfield/시임잠금 LOD0..3/HLOD/Octahedral Impostor), cook_tex(PBR/ORM/Mip-Tail-First BC7/BC5/BC4 DDS), cook_audio(Foley+.scd NRT/LUFS/OGG), cook_shd(13모듈 듀얼 프론트엔드 스위트 + .spv/.reflect.json 디스크 출력)
+│       ├── engine_pipeline     # [Phase 3+ 구현 완료] asset_db(rayon+BLAKE3, layered scan/오버라이드 검증, 역참조 DAG, Ed25519 서명, 롤백), cook_3d(.hfield/시임잠금 LOD0..3/HLOD/Octahedral Impostor), cook_tex(PBR/ORM/Mip-Tail-First BC7/BC5/BC4 DDS), cook_audio(Foley+.scd NRT/LUFS/OGG), cook_shd(13모듈 듀얼 프론트엔드 스위트 + .spv/.reflect.json 디스크 출력)
 │       ├── forge_cli           # [분리 준비 완료] 0% 런타임 의존성(Rust/Haskell/Zig 공용) 독립 에셋 쿠커, MCP 8도구(shader.cook 포함), 플러그형 ingest-raw, 골든 픽스처 생성/검증기
-│       ├── engine_cli          # [Phase 6+ 구현 완료] dump-schemas / headless-sim / inspect-fixtures / asset-db / cook-tex / cook-audio / cook-shd / mcp-asset(8도구) / atlas / capture-filmstrip / check-shaders / offscreen-shot / sim-balance / npc-soak / replay-debug / phase3-bench / ingest-raw / livelink-test / phase5-verify / studio
+│       ├── engine_cli          # [Phase 6+ 구현 완료] dump-schemas / headless-sim / inspect-fixtures / asset-db / asset-layers / cook-tex / cook-audio / cook-shd / mcp-asset(8도구) / atlas / capture-filmstrip / check-shaders / offscreen-shot / sim-balance / npc-soak / replay-debug / phase3-bench / ingest-raw / livelink-test / phase5-verify / studio
 │       └── game_next           # [Phase 6 구현 완료] "Hearth & Ruin Frontier" 차기작 버티컬 슬라이스(domain: 경제/제작/UtilityBrain/StoryletDirector/병렬 밸런스 + app: 250fps RuntimeApp + verify-e2e)
 │
+├── asset_layer.json            # [ADR-012] 엔진 기본 에셋 레이어 매니페스트 (`ubuntunux-engine`, `assets`/`shaders` 마운트)
+├── assets/                     # [ADR-012] 엔진 기본 런타임 에셋 (`assets/<domain>/engine/...`, 9개 파일)
+├── assets_src/                 # [ADR-012] 엔진 레이어 저작 소스 안내 및 `.blend` 보관 규칙
 ├── shaders/                    # [Phase 3 구현 완료] slang/(common/camera.slang, passes/{static_pbr,skinned_pbr,landscape_cdlod,sprite_2d}.slang) & glsl/(postfx/{tonemap_luma,lookdev_postfx}.comp, culling/hiz_cull.comp, volumetrics/froxel_fog.comp, ocean/fft_ocean.comp)
-├── spec/                       # [크로스-언어 계약 완료] ASSET_FORMAT_SPEC.md, schemas/(26종), golden_fixtures/(33KB), verify_cross_lang.py(Python stdlib 독립 검증기)
+├── spec/                       # [크로스-언어 계약 완료] ASSET_FORMAT_SPEC.md, schemas/(27종), golden_fixtures/(33KB), verify_cross_lang.py(Python stdlib 독립 검증기)
 ├── tools/
+│   ├── build_engine_assets_blender.py # [ADR-012] `LayerExportContext` 기반 엔진 기본 에셋 무인 빌더
 │   └── visualize_data.py       # [Phase 1~2 구현 완료] 비-Blender 텍스트 데이터/오디오/에셋 그래프 웹 브라우저 Data Atlas 생성·서버
-├── blender_addon_v2/           # [Phase 4+ 구현 완료] 5종 익스포터 + ingest_raw(.blend 저장) + preview_turnaround.py(순수 Python 4방향 시트) + Live-Link
+├── blender_addon_v2/           # [Phase 4+ 구현 완료] 5종 익스포터 + asset_layer.py(소유 레이어 격리) + ingest_raw(.blend 저장) + preview_turnaround.py(순수 Python 4방향 시트) + Live-Link
 └── studio_web/                 # [Phase 6 구현 완료] WebSocket 양방향 실시간 튜닝 슬라이더·커브 에디터·A/B 프리셋 보드·밸런스/성능/Data Atlas 통합 UI
 ```
 
@@ -392,3 +401,22 @@ AI가 에러 유무 확인을 넘어 **로직 원인 추적 · 모션/이펙트 
   1. **전술 다양성 엔트로피 (`Action Entropy`):** 단일 행동/무기가 `80%` 이상 지배하면 *단조로운 최적해(Dominant Strategy)* 경고
   2. **긴장-이완 페이싱 파형 (`Tension Wave`):** 시간축 위협 밀도·HP 위기·보상 간격이 평탄(지루함)하거나 연속 포화(피로함)인지 검사
   3. **불합리함 검출 (`Frustration Detector`):** 시야 밖 기습 피격 비율(`offscreen_hit_rate`), 연속 스턴락 시간, 길 헤맴/제자리 왕복 비율, 사건 없는 빈 이동 구간(`dead_walk_sec`) 자동 리포트.
+
+---
+
+## 13. 에셋 레이어 오버레이 (`ADR-012`)
+
+`StoneAge`/`RustEngine3D`의 복사 기반 동기화 대신, 엔진과 게임 프로젝트가 각자의 소스와 산출물을 독립 소유한 채 **논리 경로 오버레이 마운트**로 결합하는 구조입니다.
+
+| 항목 | `StoneAge` / `RustEngine3D` 방식 | `ubuntunux-engine` (`ADR-012`) |
+| :--- | :--- | :--- |
+| 엔진 리소스 반영 | `RustEngine3D/engine_resources` → `resources/engine_resources` 실제 파일 복사(410개 git 추적) | **무복사 마운트.** `AssetLayerStack`이 `[game, engine]` 순서로 `LocalFsProvider`에 등록 |
+| 변경 감지 | `mtime` 비교 | `BLAKE3` 내용 해시(`asset_db` · `AutoCookWatcher::start_mounted`) |
+| 쿠킹 / 빌드 순서 | 런타임 시작 시 일부 엔진→게임 순 쿠킹(`deploy`에서 엔진 텍스처 분기 누락 위험, `HashMap` 셰이더 순서) | Layer 3 파이프라인과 `BTreeMap` 기반 결정론 스캔으로 레이어별 독립 산출물 유지 |
+| 덮어쓰기 정책 | 동일 상대 경로 조용히 덮어쓰기 | `allowed_overrides` 허용 목록 외 덮어쓰기는 **예상치 못한 덮어쓰기**로 검출(`--strict` 실패) |
+| 배포 패키징 | `resources/` 전체 zip | `PakBuilder::build_from_vfs`가 레이어 VFS를 읽어 단일 `UBPK`로 병합 |
+| Blender 익스포트 | 폴더만 분리 | `blender_addon_v2/asset_layer.py`가 `.blend` 상위 `asset_layer.json`을 찾아 소유 레이어 마운트 내부로만 익스포트 제한 |
+
+- **매니페스트(`asset_layer.json`):** `schema_version = 1`, `layer_id`, `kind`(`"engine" | "game"`), `mounts`(`prefix → dir`), `source_dir`, `parents`, `allowed_overrides`. `core_schema::AssetLayerManifest`가 순수 데이터 검증(순환·중복 ID·깊이 `> 8`·`engine → game` 상속 금지)을 정의하고 Python(`blender_addon_v2/asset_layer.py`)과 동일 규칙을 공유합니다.
+- **논리 경로 불변:** 기존 `assets/...`, `game_data/...`, `shaders/...` 경로와 `AssetGuid`를 그대로 유지하며, 엔진 기본 에셋은 `assets/<domain>/engine/...` 네임스페이스를 사용합니다.
+- **레이어 스캔 & 감시:** `engine_pipeline::asset_db::scan_layered_mounts`가 우선순위 순서로 병합하고 `layer:<id>` 태그 및 크로스-레이어 의존성 별칭을 해석합니다. `engine_cli atlas` / `studio` / `asset-layers` 및 `gh_cli validate-campaign`이 동일 스캐너를 공유하며, `AutoCookWatcher::start_mounted`가 마운트 접두사별 라이브 핫리로드를 지원합니다.

@@ -229,3 +229,20 @@ flowchart LR
   2. `crates/game_next`: 차기작 고유 아이템·경제·전투/생활 규칙·`UtilityBrain` 액션·스토리렛을 순수 텍스트 `game_data` + `domain` 모듈로 작성.
 - **완료 검증 게이트 (Exit Gate):**
   - 차기작 첫 버티컬 슬라이스가 인터랙티브 60~120fps 실행, 1,000회 병렬 `sim-balance` 리포트, `Data Atlas` 확인, MCP 에셋 추가 및 골든 프레임 회귀 검증 전 루프 통과
+
+---
+
+### Post-Phase 6: Asset Layer Overlay (`ADR-012`) & 레이어 인식 Blender 익스포트 *(완료)*
+
+- **목표:** `StoneAge`식 `engine_resources` 파일 복사를 제거하고, 엔진/게임이 독립적으로 에셋을 소유·익스포트하며 런타임·스캔·패키징에서 **게임 우선 → 엔진 폴백**으로 병합하는 표준 규약을 정립합니다.
+- **구현 항목:**
+  1. `core_schema::asset_layer`: `AssetLayerManifest` 스키마(`AssetLayerManifest.schema.json`, `spec/schemas/` **`27`종**), 무-IO 검증 규칙(`schema_version`, `layer_id`, `mounts`, `parents`, `allowed_overrides`).
+  2. `engine_runtime::vfs::layer_stack` & `pak_chunk` & `watcher`: `AssetLayerStack` DFS 탐색(순환/중복/깊이/종류 순서 검사), `open_project_vfs`, `PakBuilder::build_from_vfs`, `AutoCookWatcher::start_mounted`.
+  3. `engine_pipeline::asset_db::layered` & `engine_cli asset-layers`: 우선순위 병합 스캔, `layer:<id>` 태그, 크로스-레이어 별칭 해소, `allowed_overrides` 위반 검출(`atlas`/`studio` 통합).
+  4. `blender_addon_v2/asset_layer.py` + `operators.py` (`v2.1.0`): 표준 라이브러리 전용 `LayerExportContext`로 `.blend` 소유 레이어 마운트 내부 익스포트 격리, `re3d.show_asset_layer`, 미저장/탈출/미소유 접두사 차단.
+  5. `ubuntunux-engine/asset_layer.json` + `tools/build_engine_assets_blender.py`: Blender 5.3.1로 엔진 기본 에셋 `9`개(`unit_cube`/`unit_sphere`/`ground_plane` `.gltf+.bin`, `default_lit.matinst`, `unit_cube.model`, `default_impact.fx`) 생성.
+- **완료 검증 결과:**
+  - `./run_test.sh --profile full --static --build` **`27/27` 통과** (`GoldenHammer` 테스트 `14/14`, `ubuntunux-engine` 테스트 `75/75`, `blender_addon_unittest` `4/4`, `clippy -D warnings`/`fmt` 0건, 모든 `.rs` **`≤ 600 LOC`** / 최대 `600`)
+  - `engine_cli asset-layers --strict`: 엔진 단독 **`9`개 에셋(깨진 참조 `0`, 예상치 못한 덮어쓰기 `0`)**, `GoldenHammer` 스택 **`63`개(`golden_hammer: 54`, `ubuntunux-engine: 9`, 깨진 참조 `0`, 덮어쓰기 `0`)**
+  - Blender 5.3.1 연산자 스모크 테스트 통과(미저장/`../escape.gltf`/`shaders/x.gltf` 차단) 및 `GoldenHammer` 재빌드 diff **`DIFF_CLEAN: IDENTICAL`**
+  - `spec/schemas/` Additive-Only 확인(`AssetLayerManifest.schema.json` 1개만 추가, 총 `27`종) · `forge_cli verify-golden` & `verify_cross_lang.py` 통과

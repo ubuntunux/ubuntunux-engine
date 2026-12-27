@@ -1,6 +1,8 @@
 use super::l3_cache::{compress_bounded, decompress_bounded};
 use super::local_fs::{atomic_write_file, decode_hex_array, verify_signed_manifest_bytes};
-use core_schema::{AssetIoError, CacheCompression, DataOnlyLimits, SignedAssetManifest};
+use core_schema::{
+    AssetIoError, CacheCompression, DataOnlyLimits, SignedAssetManifest, VirtualAssetIo,
+};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -29,6 +31,37 @@ impl PakBuilder {
         compression: CacheCompression,
         out_pak: &Path,
     ) -> Result<u64, AssetIoError> {
+        Self::build_with_reader(signed_manifest, compression, out_pak, |logical_path| {
+            let full_path = root_dir.join(logical_path);
+            fs::read(&full_path).map_err(|err| AssetIoError::IoFailure {
+                path: full_path.display().to_string(),
+                detail: err.to_string(),
+            })
+        })
+    }
+
+    /// Packs every entry listed in `signed_manifest` by reading through a [`VirtualAssetIo`]
+    /// (e.g. a layered game-over-engine VFS) so overrides are merged at package time (`ADR-012`).
+    pub fn build_from_vfs(
+        io: &dyn VirtualAssetIo,
+        signed_manifest: &SignedAssetManifest,
+        compression: CacheCompression,
+        out_pak: &Path,
+    ) -> Result<u64, AssetIoError> {
+        Self::build_with_reader(signed_manifest, compression, out_pak, |logical_path| {
+            io.read_bytes(logical_path)
+        })
+    }
+
+    fn build_with_reader<F>(
+        signed_manifest: &SignedAssetManifest,
+        compression: CacheCompression,
+        out_pak: &Path,
+        read_entry: F,
+    ) -> Result<u64, AssetIoError>
+    where
+        F: Fn(&str) -> Result<Vec<u8>, AssetIoError>,
+    {
         let manifest_bytes =
             serde_json::to_vec(signed_manifest).map_err(|err| AssetIoError::IoFailure {
                 path: out_pak.display().to_string(),
@@ -39,11 +72,7 @@ impl PakBuilder {
         let mut payload_blob = Vec::new();
 
         for (logical_path, entry) in &signed_manifest.manifest.entries {
-            let full_path = root_dir.join(logical_path);
-            let raw = fs::read(&full_path).map_err(|err| AssetIoError::IoFailure {
-                path: full_path.display().to_string(),
-                detail: err.to_string(),
-            })?;
+            let raw = read_entry(logical_path)?;
             let actual_hash = *blake3::hash(&raw).as_bytes();
             let expected_hash =
                 decode_hex_array::<32>(&entry.content_blake3).map_err(|detail| {

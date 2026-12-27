@@ -30,9 +30,26 @@ impl AutoCookWatcher {
         debounce_ms: u64,
         bridge: HotReloadBridge,
     ) -> Result<Self, notify::Error> {
+        let mounts = roots.into_iter().map(|r| (String::new(), r)).collect();
+        Self::start_mounted(mounts, debounce_ms, bridge)
+    }
+
+    /// Starts watching `(prefix, root)` mount pairs recursively and publishing
+    /// prefix-qualified logical paths (`"<prefix>/<rel>"` when prefix is non-empty).
+    pub fn start_mounted(
+        mounts: Vec<(String, PathBuf)>,
+        debounce_ms: u64,
+        bridge: HotReloadBridge,
+    ) -> Result<Self, notify::Error> {
         let (raw_tx, raw_rx) = crossbeam_channel::unbounded::<PathBuf>();
-        let canonical_roots: Vec<PathBuf> =
-            roots.iter().filter_map(|p| p.canonicalize().ok()).collect();
+        let canonical_mounts: Vec<(String, PathBuf)> = mounts
+            .iter()
+            .filter_map(|(prefix, p)| {
+                let canon = p.canonicalize().ok()?;
+                let clean = prefix.replace('\\', "/").trim_matches('/').to_owned();
+                Some((clean, canon))
+            })
+            .collect();
 
         let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
             let Ok(event) = res else {
@@ -48,7 +65,7 @@ impl AutoCookWatcher {
             }
         })?;
 
-        for root in &roots {
+        for (_, root) in &mounts {
             if root.exists() {
                 watcher.watch(root, RecursiveMode::Recursive)?;
             }
@@ -92,7 +109,7 @@ impl AutoCookWatcher {
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
                         .to_ascii_lowercase();
-                    let logical = to_logical_rel(&path, &canonical_roots);
+                    let logical = mounted_logical_path(&path, &canonical_mounts);
                     bridge.publish(logical, ext, digest, path.display().to_string());
                 }
                 thread::sleep(Duration::from_millis(10));
@@ -129,15 +146,49 @@ fn is_watched_file(path: &Path) -> bool {
     WATCHED_EXTENSIONS.contains(&lower.as_str())
 }
 
-fn to_logical_rel(path: &Path, roots: &[PathBuf]) -> String {
+/// Maps a filesystem path to its logical relative path using the first matching mount.
+/// Empty prefixes produce `<rel>`; non-empty prefixes produce `<prefix>/<rel>`.
+pub fn mounted_logical_path(path: &Path, mounts: &[(String, PathBuf)]) -> String {
     let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    for root in roots {
+    for (prefix, root) in mounts {
         if let Ok(rel) = canon.strip_prefix(root) {
-            return rel.to_string_lossy().replace('\\', "/");
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            if prefix.is_empty() {
+                return rel_str;
+            }
+            return format!("{prefix}/{rel_str}");
         }
     }
     path.file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("unknown")
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mounted_logical_path_prepends_prefix_when_non_empty() {
+        let tmp =
+            std::env::temp_dir().join(format!("ubuntunux_watch_mount_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let assets = tmp.join("assets/textures");
+        fs::create_dir_all(&assets).unwrap();
+        let file = assets.join("hero.dds");
+        fs::write(&file, b"dds").unwrap();
+
+        let canon_assets = tmp.join("assets").canonicalize().unwrap();
+        let with_prefix = vec![("assets".to_owned(), canon_assets.clone())];
+        assert_eq!(
+            mounted_logical_path(&file, &with_prefix),
+            "assets/textures/hero.dds"
+        );
+
+        let no_prefix = vec![(String::new(), canon_assets)];
+        assert_eq!(mounted_logical_path(&file, &no_prefix), "textures/hero.dds");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

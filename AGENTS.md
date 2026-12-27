@@ -3,7 +3,7 @@
 이 저장소에서 수행하는 모든 작업은 아래 **작업 완료 4단계 게이트**와 **핵심 아키텍처 불변식**을 반드시 준수합니다.
 
 상세 설계 및 로드맵은 다음 문서를 기준으로 합니다.
-- 아키텍처 설계서: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (ADR-001 ~ ADR-011 포함)
+- 아키텍처 설계서: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (ADR-001 ~ ADR-012 포함)
 - 상세 구현 계획서: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 
 ---
@@ -20,7 +20,7 @@
 3. **문서 우선 동기화:**
    - 새로 확인된 서브시스템·규약·의존성과 갱신된 기준선 커밋 SHA를 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 및 [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)에 먼저 반영한 뒤(또는 같은 작업에서 함께 갱신) 구현을 진행합니다.
 
-- **현재 감사 기준선 (`2026-12-27`):** `RustEngine3D @ aa6dab0` (`67,047 LOC`) · `StoneAge @ 51fce9f0` (`174,878 LOC`)
+- **현재 감사 기준선 (`2026-12-27`):** `RustEngine3D @ 33629d9` (`68,221 LOC`) · `StoneAge @ 510c9432` (`175,658 LOC`)
 
 ---
 
@@ -76,3 +76,4 @@
 - **ADR-009:** 확장성 & 런타임 동적 재구성 — 고정 8페이즈 `SimPlugin`/`SimSchedule`, `BehaviorRegistry` 전략 핫스왑, 선언형 `RenderFeature` 노드, 세대 캐시형 `TuningParam<T>` (`dlopen` 미채택)
 - **ADR-010:** 3계층 스트리밍 캐시(`L3 Disk CAS` ↔ `L2 Epoch 취소·예측 큐` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`) + 4-Lane 로딩(바닥 안전 락 포함) + 무튀김 LOD(`SSE ±10%`, `STBN` 디더 크로스페이드, `CDLOD` 모핑, `meshopt` `LOD0..3`/`HLOD`/Octahedral Impostor)
 - **ADR-011:** AI 자가 검증 · 감각/재미 텔레메트리 · 시간 여행 디버깅 — Black-Box `FlightRecorder` 링버퍼 & `replay-debug` 1틱 Diff, `TemporalFilmstrip`(`3×4` 시트 PNG + 2D `EntityId` BBox JSON + 디버그 AOV), `ImpactSync`(±16~33ms)/`LocomotionFeel`(`foot_skate`), `PersonaPlaytestBot` & `FunProxyReport`(Action Entropy, Tension Wave, 불합리함 검출)
+- **ADR-012:** 에셋 레이어 오버레이 & 레이어 고정 Blender 익스포트 — `asset_layer.json` 기반 무복사 `[game, engine]` 스택, `allowed_overrides` 허용 목록 검증, 배포 시점 `PakBuilder::build_from_vfs` 병합, `blender_addon_v2/asset_layer.py` 소유 레이어 내부 익스포트 격리 (엔진 기본 에셋은 `assets/<domain>/engine/...` 네임스페이스 유지, 다른 레이어로 복사/익스포트 금지)

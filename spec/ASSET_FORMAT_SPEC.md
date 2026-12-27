@@ -89,6 +89,17 @@ repeat record_count times:
 payload_blob: bytes[...]
 ```
 
+### 3.6 레이어 매니페스트: `asset_layer.json` (`ADR-012`)
+- 각 엔진/게임 저장소 루트에 배치하여 파일 복사 없이 **자식(게임) → 부모(엔진)** 우선순위 오버레이 스택을 정의합니다 (`AssetLayerManifest.schema.json`).
+- 필수 필드: `schema_version` (`1`), `layer_id` (`^[a-z0-9][a-z0-9_-]*$`), `kind` (`"engine"` | `"game"`), `mounts` (`[{ "prefix", "dir" }]`, 비어 있을 수 없음).
+- 선택 필드: `source_dir` (상대 경로), `parents` (현재 루트 기준 상대 경로 배열, `..` 허용, 순환/중복 `layer_id`/깊이 `> 8`/`engine → game` 상속 금지), `allowed_overrides` (이 레이어가 마운트한 접두사로 시작하는 논리 경로 목록).
+- Unknown 필드는 Additive-Only 규칙에 따라 무시됩니다.
+- **해석 및 덮어쓰기 정책:**
+  - 논리 경로(`assets/...`, `game_data/...`, `shaders/...`)는 그대로 유지하며, 스택을 DFS(자식 우선, `parents` 나열 순)로 평탄화해 탐색합니다.
+  - 동일 논리 경로가 하위(부모) 레이어에도 존재할 때 `allowed_overrides`에 없으면 **예상치 못한 덮어쓰기**로 보고하며, `engine_cli asset-layers --strict` 및 `gh_cli validate-campaign`에서 실패합니다.
+  - 배포(`.ubpk`) 시 `PakBuilder::build_from_vfs`가 레이어 VFS로 읽어 단일 아카이브로 병합합니다.
+  - Blender 익스포트(`blender_addon_v2/asset_layer.py`)는 `.blend` 위치에서 위로 올라가며 소유 레이어를 식별하고, 출력 경로를 소유 레이어 마운트 내부로만 제한합니다.
+
 ---
 
 ## 4. 검증 명령

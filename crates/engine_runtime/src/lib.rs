@@ -40,10 +40,11 @@ pub use studio::{
 };
 pub use studio_ws::{WsFrame, read_ws_frame, write_ws_frame, ws_client_connect};
 pub use vfs::{
-    AssetPlaceholderBank, AssetSlot, CameraMotionCone, CdnTelemetry, FourLaneLoader,
-    FourLaneMetrics, HttpCdnConfig, HttpCdnStreamCache, L2PriorityQueue, L3CacheConfig,
-    L3CacheStats, L3DiskCache, LocalFsProvider, PakBuilder, PakChunkProvider, PlaceholderKind,
-    StreamRequest, compress_bounded, decompress_bounded, verify_signed_manifest_bytes,
+    AssetLayerStack, AssetPlaceholderBank, AssetSlot, CameraMotionCone, CdnTelemetry,
+    FourLaneLoader, FourLaneMetrics, HttpCdnConfig, HttpCdnStreamCache, L2PriorityQueue,
+    L3CacheConfig, L3CacheStats, L3DiskCache, LocalFsProvider, PakBuilder, PakChunkProvider,
+    PlaceholderKind, ResolvedAssetLayer, StreamRequest, compress_bounded, decompress_bounded,
+    open_project_vfs, verify_signed_manifest_bytes,
 };
 pub use watchdog::{PlaytestWatchdog, WatchdogFrameSample, WatchdogReport, WatchdogThresholds};
 pub use watcher::AutoCookWatcher;

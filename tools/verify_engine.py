@@ -120,6 +120,35 @@ def build_steps(
     steps.extend(
         [
             (
+                "asset_layers",
+                [
+                    str(engine_cli),
+                    "asset-layers",
+                    "--project-root",
+                    str(ENGINE_ROOT),
+                    "--strict",
+                    "--resolve",
+                    "assets/meshes/engine/unit_cube.gltf",
+                ],
+                ENGINE_ROOT,
+                run_dir / "asset_layers.json",
+            ),
+            (
+                "blender_addon_unittest",
+                [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "discover",
+                    "-s",
+                    "blender_addon_v2/tests",
+                    "-t",
+                    ".",
+                ],
+                ENGINE_ROOT,
+                None,
+            ),
+            (
                 "check_shaders",
                 [str(engine_cli), "check-shaders", "--shaders-dir", str(ENGINE_ROOT / "shaders")],
                 ENGINE_ROOT,
@@ -204,6 +233,7 @@ def run_self_test() -> int:
     quick_names = [s[0] for s in build_steps("quick", fake_dir, False, False)]
     full_names = [s[0] for s in build_steps("full", fake_dir, True, True)]
     assert "check_shaders" in quick_names and "verify_cross_lang" in quick_names, quick_names
+    assert "asset_layers" in quick_names and "blender_addon_unittest" in quick_names, quick_names
     assert "phase5_verify" not in quick_names, quick_names
     assert "engine_fmt" in full_names and "game_next_verify_e2e" in full_names, full_names
     print("OK: verify_engine self-test passed.")

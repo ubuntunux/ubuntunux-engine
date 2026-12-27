@@ -254,3 +254,32 @@ fn asset_db_scan_impact_rollback_and_pack_pak_roundtrip() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn asset_layers_validates_engine_repo_manifest() {
+    let out = Command::new(cli_bin())
+        .args([
+            "asset-layers",
+            "--project-root",
+            "../..",
+            "--strict",
+            "--resolve",
+            "assets/meshes/engine/unit_cube.gltf",
+        ])
+        .output()
+        .expect("run engine_cli asset-layers");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("valid asset-layers json");
+    let layers = report["layers"].as_array().expect("layers array");
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0]["layer_id"], "ubuntunux-engine");
+    assert!(report["entry_count"].as_u64().unwrap_or(0) >= 9);
+    assert_eq!(report["broken_reference_count"], 0);
+    assert_eq!(report["unexpected_override_count"], 0);
+    assert_eq!(report["resolved"][0]["layer_id"], "ubuntunux-engine");
+}

@@ -4,6 +4,7 @@ import json
 
 import bpy  # type: ignore
 
+from .asset_layer import AssetLayerError, LayerExportContext
 from .export_mesh import export_mesh_gltf, inspect_blend_health, validate_humanoid_rig
 from .ingest_raw import ingest_raw_mesh
 from .live_link import push_livelink_event
@@ -29,17 +30,59 @@ class RE3D_OT_validate_humanoid_rig(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class RE3D_OT_show_asset_layer(bpy.types.Operator):
+    bl_idname = "re3d.show_asset_layer"
+    bl_label = "Show Active Asset Layer"
+
+    def execute(self, context):
+        blend_path = bpy.data.filepath
+        if not blend_path:
+            self.report({"ERROR"}, "Save the .blend file inside an asset layer first")
+            return {"CANCELLED"}
+        try:
+            ctx = LayerExportContext.from_path(blend_path)
+        except AssetLayerError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        info = {
+            "layer_id": ctx.layer.layer_id,
+            "kind": ctx.layer.kind,
+            "root": str(ctx.layer.root),
+            "mounts": ctx.layer.mounts,
+            "stack": [l.layer_id for l in ctx.stack],
+        }
+        self.report({"INFO"}, json.dumps(info))
+        return {"FINISHED"}
+
+
 class RE3D_OT_export_domain(bpy.types.Operator):
     bl_idname = "re3d.export_domain"
-    bl_label = "Export Active Mesh (GLTF_SEPARATE)"
-    out_path: bpy.props.StringProperty(name="Output glTF", default="/tmp/exported.gltf")
+    bl_label = "Export Active Mesh (Layer-Pinned glTF)"
+    logical_path: bpy.props.StringProperty(
+        name="Logical Asset Path",
+        default="",
+        description="Relative logical path owned by this layer (defaults to assets/meshes/<object>.gltf)",
+    )
 
     def execute(self, context):
         obj = context.active_object
         if obj is None:
             self.report({"ERROR"}, "No active object")
             return {"CANCELLED"}
-        res = export_mesh_gltf(obj, self.out_path)
+        blend_path = bpy.data.filepath
+        if not blend_path:
+            self.report({"ERROR"}, "Save the .blend file inside an asset layer before exporting")
+            return {"CANCELLED"}
+        target_logical = self.logical_path.strip() or f"assets/meshes/{obj.name}.gltf"
+        try:
+            ctx = LayerExportContext.from_path(blend_path)
+            resolved_out = ctx.export_path(target_logical)
+        except (AssetLayerError, ValueError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        res = export_mesh_gltf(obj, resolved_out)
+        res["layer_id"] = ctx.layer.layer_id
+        res["logical_path"] = target_logical
         self.report({"INFO"}, json.dumps(res))
         return {"FINISHED"}
 
@@ -86,6 +129,15 @@ class VIEW3D_PT_ubuntunux_v2(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
+        try:
+            if bpy.data.filepath:
+                ctx = LayerExportContext.from_path(bpy.data.filepath)
+                layout.label(text=f"Layer: {ctx.layer.layer_id} ({ctx.layer.kind})")
+            else:
+                layout.label(text="Layer: (unsaved .blend)")
+        except Exception as exc:  # noqa: BLE001
+            layout.label(text=f"Layer error: {exc}")
+        layout.operator("re3d.show_asset_layer")
         layout.operator("re3d.inspect_blend_health")
         layout.operator("re3d.validate_humanoid_rig")
         layout.operator("re3d.export_domain")
@@ -94,6 +146,7 @@ class VIEW3D_PT_ubuntunux_v2(bpy.types.Panel):
 
 
 _CLASSES = (
+    RE3D_OT_show_asset_layer,
     RE3D_OT_inspect_blend_health,
     RE3D_OT_validate_humanoid_rig,
     RE3D_OT_export_domain,

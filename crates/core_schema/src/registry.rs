@@ -1,3 +1,4 @@
+use crate::asset_layer::AssetLayerManifest;
 use crate::command::{CommandReceipt, EngineCommand};
 use crate::cooking::{
     AudioCookReport, HotReloadEvent, HybridAudioBankSpec, OrmPackSpec, TemporalFilmstripReport,
@@ -25,6 +26,11 @@ pub fn dump_all_schemas() -> BTreeMap<String, serde_json::Value> {
         map.insert(name.to_owned(), value);
     };
 
+    insert(
+        &mut schemas,
+        "AssetLayerManifest",
+        schema_for!(AssetLayerManifest),
+    );
     insert(&mut schemas, "AssetManifest", schema_for!(AssetManifest));
     insert(
         &mut schemas,

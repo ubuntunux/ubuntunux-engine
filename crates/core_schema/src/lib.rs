@@ -2,6 +2,7 @@
 //! rendering, CLI, tests, and MCP tooling.
 
 mod asset_io;
+mod asset_layer;
 mod command;
 mod cooking;
 mod diagnostic;
@@ -13,6 +14,10 @@ mod telemetry;
 mod tuning;
 
 pub use asset_io::{AssetIoError, InMemoryAssetIo, VirtualAssetIo, normalize_logical_path};
+pub use asset_layer::{
+    ASSET_LAYER_FILE_NAME, ASSET_LAYER_SCHEMA_VERSION, AssetLayerError, AssetLayerKind,
+    AssetLayerManifest, AssetLayerMount, ResolvedLayerMount,
+};
 pub use command::{CommandReceipt, EngineCommand};
 pub use cooking::{
     AovDebugMode, AudioCookReport, AudioLayerKind, AudioLayerSpec, AudioTelemetryReport,
@@ -46,6 +51,7 @@ mod tests {
     fn dump_all_schemas_produces_valid_json_schema_objects() {
         let schemas = dump_all_schemas();
         let expected = [
+            "AssetLayerManifest",
             "AssetManifest",
             "AudioCookReport",
             "CommandReceipt",
