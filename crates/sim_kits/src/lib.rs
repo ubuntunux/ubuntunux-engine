@@ -2,13 +2,25 @@
 //! Modules: `spatial`, `physics` (`rapier3d 0.36`), `navigation`, `motor`,
 //! `agent_ai` (6 subsystems), `scenario_coop`, and `playtest_eval`.
 
+pub mod action_timeline;
 pub mod agent_ai;
+pub mod anim;
+pub mod camera_rig;
+pub mod hit_query;
+pub mod input_buffer;
+pub mod l10n;
 pub mod motor;
+pub mod motor_kinematic;
+pub mod nav_agent;
 pub mod navigation;
 pub mod physics;
 pub mod playtest_eval;
 pub mod scenario_coop;
 pub mod spatial;
+pub mod spatial_bvh;
+pub mod spawn_director;
+pub mod stat_modifier;
+pub mod tactical_ai;
 pub mod ui_core;
 
 #[cfg(test)]
@@ -225,10 +237,6 @@ mod tests {
         tracker.observe("dodge");
         tracker.observe("guard");
         assert_eq!(tracker.dominant_habit().unwrap().0, "dodge");
-        assert_eq!(
-            evaluate_wardrobe_gift(0.9, 0.8, 0.7, 0.5),
-            WardrobeDecision::EquipNow
-        );
 
         let mut somatic = SomaticState::default();
         assert!(somatic.try_show_bubble(BubbleKind::RequestQuestion, 2.0));

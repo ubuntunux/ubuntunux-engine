@@ -2,6 +2,7 @@
 //! Has zero GPU, window, audio, filesystem, or OS clock dependencies.
 
 mod components;
+mod cosmetic;
 mod entity_map;
 mod extract;
 mod flight_recorder;
@@ -13,11 +14,15 @@ mod snapshot;
 mod world;
 
 pub use components::{ActorMeta, LinearVelocity, PrevTransform, RenderMeshBinding};
+pub use cosmetic::{
+    ActiveFxEmitter, CosmeticEffect, CosmeticParticleSeed, CosmeticWorld, FxAssetFile,
+    FxEmitterSpec, RibbonSample, WeaponRibbonTrail, parse_fx_asset_json,
+};
 pub use extract::camera_relative_transform_matrix;
 pub use flight_recorder::{DEFAULT_FLIGHT_RECORDER_CAPACITY, FlightRecorder};
 pub use hybrid::{
-    BehaviorRegistry, CosmeticEffect, CosmeticWorld, InputBuffer, InputFrame, RelationKind,
-    RelationTable, SmartObjectAffordance, TuningParam, TypedResources, parallel_gather_apply,
+    BehaviorRegistry, InputBuffer, InputFrame, RelationKind, RelationTable, SmartObjectAffordance,
+    TuningParam, TypedResources, parallel_gather_apply,
 };
 pub use registry::{ComponentRegistry, ComponentRegistryError};
 pub use replay::{ReplayBundle, TickComponentDiff, replay_and_diff};

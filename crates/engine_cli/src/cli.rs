@@ -216,6 +216,82 @@ pub enum Command {
         #[arg(long, default_value = "tmp/latest/gh_p5_engine")]
         out_dir: PathBuf,
     },
+    /// Run Phase 7-A verification: executable RenderGraph, dual-res, transient aliasing, async transfer & live AOVs.
+    Phase7aVerify {
+        #[arg(long)]
+        shaders_dir: Option<PathBuf>,
+        #[arg(long, default_value = "tmp/latest/p7a_verify")]
+        out_dir: PathBuf,
+    },
+    /// Run Phase 7-B verification: 14-shader suite, 1,024-instance Hi-Z Indirect + Bindless + 4-MRT G-Buffer.
+    Phase7bVerify {
+        #[arg(long)]
+        shaders_dir: Option<PathBuf>,
+        #[arg(long, default_value = "tmp/latest/p7b_verify")]
+        out_dir: PathBuf,
+    },
+    /// Run Phase 7-C verification: 8-shader lighting suite, Deferred Decals, Dynamic IBL, GTAO/SSR/SSGI & 128 lights.
+    Phase7cVerify {
+        #[arg(long)]
+        shaders_dir: Option<PathBuf>,
+        #[arg(long, default_value = "tmp/latest/p7c_verify")]
+        out_dir: PathBuf,
+    },
+    /// Run Phase 7-D verification: 11-shader Bruneton Atmosphere, 3D Froxel Fog, FFT Ocean & Water/FX.
+    Phase7dVerify {
+        #[arg(long)]
+        shaders_dir: Option<PathBuf>,
+        #[arg(long, default_value = "tmp/latest/p7d_verify")]
+        out_dir: PathBuf,
+    },
+    /// Run Phase 7-E verification: 10-shader TAAU+RCAS & cinematic/artistic Post-FX suite.
+    Phase7eVerify {
+        #[arg(long)]
+        shaders_dir: Option<PathBuf>,
+        #[arg(long, default_value = "tmp/latest/p7e_verify")]
+        out_dir: PathBuf,
+    },
+    /// Run Phase 7-F verification: native 1.0x UI/swash/Sprite2D/DebugWire overlay & VFS .scene loader.
+    Phase7fVerify {
+        #[arg(long)]
+        project_root: Option<PathBuf>,
+        #[arg(long)]
+        scene_path: Option<String>,
+        #[arg(long)]
+        shaders_dir: Option<PathBuf>,
+        #[arg(long, default_value = "tmp/latest/p7f_verify")]
+        out_dir: PathBuf,
+    },
+    /// Run Phase 8-A verification: Blender 5.3 rig + split shared/embedded glTF anim + Rust decoder.
+    Phase8aVerify {
+        #[arg(long, default_value = "tmp/latest/p8a_verify")]
+        out_dir: PathBuf,
+    },
+    /// Run Phase 8-B verification: 10,000-tick deterministic `sim_kits::anim` + 3x4 pose filmstrip.
+    Phase8bVerify {
+        #[arg(long, default_value = "tmp/latest/p8b_verify")]
+        out_dir: PathBuf,
+    },
+    /// Run Phase 8-C verification: SAH BVH, Kinematic motor, 3D hit_query, jointed ragdoll & DebugWire.
+    Phase8cVerify {
+        #[arg(long, default_value = "tmp/latest/p8c_verify")]
+        out_dir: PathBuf,
+    },
+    /// Run Phase 9-A verification: 50 agents x 20,000 ticks action/AI/nav/spawn/camera determinism.
+    Phase9aVerify {
+        #[arg(long, default_value = "tmp/latest/p9a_verify")]
+        out_dir: PathBuf,
+    },
+    /// Run Phase 9-B verification: CosmeticWorld GPU particles/ribbons, cpal audio, gilrs input, UI/L10n.
+    Phase9bVerify {
+        #[arg(long, default_value = "tmp/latest/p9b_verify")]
+        out_dir: PathBuf,
+    },
+    /// Run Phase 9-C verification: .scenario cutscene, tolerant save/options IO, console, 2-Frame Ring.
+    Phase9cVerify {
+        #[arg(long, default_value = "tmp/latest/p9c_verify")]
+        out_dir: PathBuf,
+    },
     /// Build or serve the Phase 6 `studio_web` live WebSocket tuning studio.
     Studio {
         #[arg(long, default_value = ".")]

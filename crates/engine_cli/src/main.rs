@@ -11,6 +11,20 @@ mod offscreen;
 mod phase2_cmd;
 mod phase3_cmd;
 mod phase5_cmd;
+mod phase7a_cmd;
+mod phase7b_cmd;
+mod phase7c_cmd;
+mod phase7d_cmd;
+mod phase7e_cmd;
+mod phase7e_scene;
+mod phase7f_cmd;
+mod phase7f_scene;
+mod phase8a_cmd;
+mod phase8b_cmd;
+mod phase8c_cmd;
+mod phase9a_cmd;
+mod phase9b_cmd;
+mod phase9c_cmd;
 mod studio_cmd;
 
 use anyhow::{Context, Result};
@@ -408,6 +422,38 @@ fn main() -> Result<()> {
             assets_root,
             out_dir,
         } => phase5_cmd::run_phase5_verify(assets_root, out_dir),
+        Command::Phase7aVerify {
+            shaders_dir,
+            out_dir,
+        } => phase7a_cmd::run_phase7a_verify(shaders_dir, out_dir),
+        Command::Phase7bVerify {
+            shaders_dir,
+            out_dir,
+        } => phase7b_cmd::run_phase7b_verify(shaders_dir, out_dir),
+        Command::Phase7cVerify {
+            shaders_dir,
+            out_dir,
+        } => phase7c_cmd::run_phase7c_verify(shaders_dir, out_dir),
+        Command::Phase7dVerify {
+            shaders_dir,
+            out_dir,
+        } => phase7d_cmd::run_phase7d_verify(shaders_dir, out_dir),
+        Command::Phase7eVerify {
+            shaders_dir,
+            out_dir,
+        } => phase7e_cmd::run_phase7e_verify(shaders_dir, out_dir),
+        Command::Phase7fVerify {
+            project_root,
+            scene_path,
+            shaders_dir,
+            out_dir,
+        } => phase7f_cmd::run_phase7f_verify(project_root, scene_path, shaders_dir, out_dir),
+        Command::Phase8aVerify { out_dir } => phase8a_cmd::run_phase8a_verify(out_dir),
+        Command::Phase8bVerify { out_dir } => phase8b_cmd::run_phase8b_verify(out_dir),
+        Command::Phase8cVerify { out_dir } => phase8c_cmd::run_phase8c_verify(out_dir),
+        Command::Phase9aVerify { out_dir } => phase9a_cmd::run_phase9a_verify(out_dir),
+        Command::Phase9bVerify { out_dir } => phase9b_cmd::run_phase9b_verify(out_dir),
+        Command::Phase9cVerify { out_dir } => phase9c_cmd::run_phase9c_verify(out_dir),
         Command::Studio {
             project_root,
             out_html,

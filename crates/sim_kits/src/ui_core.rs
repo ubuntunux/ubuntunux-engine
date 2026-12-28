@@ -118,12 +118,22 @@ impl Default for UiWidgetNode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiPointerAction {
+    None,
+    Hovered(UiWidgetKey),
+    Pressed(UiWidgetKey),
+    Clicked(UiWidgetKey),
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ResolvedWidgetRect {
     pub id_tag: String,
     pub rect_xywh: [f32; 4],
     pub clip_mask: ClipMask,
     pub focused: bool,
+    #[serde(default)]
+    pub hovered: bool,
     pub focusable: bool,
     pub label_l10n_key: Option<String>,
     pub text: String,
@@ -144,6 +154,8 @@ pub struct UiTree {
     nodes: SlotMap<UiWidgetKey, UiWidgetNode>,
     roots: Vec<UiWidgetKey>,
     focused: Option<UiWidgetKey>,
+    hovered: Option<UiWidgetKey>,
+    pressed: Option<UiWidgetKey>,
     last_viewport: [f32; 2],
     resolved_keys: Vec<UiWidgetKey>,
     resolved_rects: Vec<ResolvedWidgetRect>,
@@ -188,6 +200,12 @@ impl UiTree {
 
     pub fn focused(&self) -> Option<UiWidgetKey> {
         self.focused
+    }
+    pub fn hovered(&self) -> Option<UiWidgetKey> {
+        self.hovered
+    }
+    pub fn all_node_keys(&self) -> Vec<UiWidgetKey> {
+        self.nodes.keys().collect()
     }
 
     pub fn set_focus(&mut self, key: Option<UiWidgetKey>) {
@@ -296,6 +314,7 @@ impl UiTree {
             rect_xywh: rect,
             clip_mask: own_clip,
             focused: self.focused == Some(key),
+            hovered: self.hovered == Some(key),
             focusable: node.focusable,
             label_l10n_key: node.label_l10n_key.clone(),
             text: node.text.clone(),
@@ -384,6 +403,33 @@ impl UiTree {
             .map(|(k, _)| *k)
     }
 
+    pub fn pointer_move(&mut self, x: f32, y: f32) -> Option<UiWidgetKey> {
+        self.hovered = self.hit_test(x, y);
+        for (rk, rv) in self.resolved_keys.iter().zip(&mut self.resolved_rects) {
+            rv.hovered = Some(*rk) == self.hovered;
+        }
+        self.hovered
+    }
+
+    pub fn pointer_down(&mut self, x: f32, y: f32) -> Option<UiWidgetKey> {
+        let hit = self.pointer_move(x, y);
+        self.pressed = hit;
+        hit
+    }
+
+    pub fn pointer_up(&mut self, x: f32, y: f32) -> UiPointerAction {
+        let hit = self.pointer_move(x, y);
+        let was_pressed = self.pressed.take();
+        match (was_pressed, hit) {
+            (Some(p), Some(h)) if p == h => {
+                self.set_focus(Some(h));
+                UiPointerAction::Clicked(h)
+            }
+            (_, Some(h)) => UiPointerAction::Hovered(h),
+            _ => UiPointerAction::None,
+        }
+    }
+
     /// Emits renderer-agnostic draw commands (`9` quads for `NineSliceSpec`, `1` otherwise).
     pub fn emit_draw_commands(&self) -> Vec<UiDrawCmd> {
         let mut out = Vec::new();
@@ -392,11 +438,12 @@ impl UiTree {
                 continue;
             };
             let mut color = node.color_rgba;
-            if r.focused {
+            if r.focused || r.hovered {
+                let boost = if r.focused { 0.18 } else { 0.10 };
                 color = [
-                    (color[0] + 0.18).min(1.0),
-                    (color[1] + 0.18).min(1.0),
-                    (color[2] + 0.08).min(1.0),
+                    (color[0] + boost).min(1.0),
+                    (color[1] + boost).min(1.0),
+                    (color[2] + boost * 0.5).min(1.0),
                     color[3],
                 ];
             }

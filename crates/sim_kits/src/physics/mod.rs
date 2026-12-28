@@ -1,15 +1,22 @@
-//! Deterministic `rapier3d 0.36` physics world (`Phase 2-A`):
+//! Deterministic `rapier3d 0.36` physics world (`Phase 2-A` + `Phase 8-C`):
 //! - Verified LH (Y-Up) <-> RH (Rapier3D Y-Up) coordinate conversion
-//! - Rotated compound colliders & interaction masks
+//! - Compound colliders & interaction masks
 //! - Static `HeightField` terrain collider
 //! - Bone-capsule hitboxes + FPS rewind snapshot ring buffer
-//! - Velocity-gated CCD & gentle-slope rolling resistance
-//! - Zero-allocation double-buffered ragdoll solver (adaptive iterations, CoM torque/whiplash clamp)
+//! - Data-driven joint-limited ragdoll solver
 
+pub mod ragdoll;
+pub mod shapes;
+
+pub use ragdoll::{RagdollJointSpec, RagdollNodeState, RagdollProfile};
+pub use shapes::{ColliderShape, CompoundCollider};
+
+use crate::anim::{AnimationPose, SkeletonAsset};
 use crate::spatial::HeightField;
 use core_ids::EntityId;
-use core_math::Vec3;
+use core_math::{Mat4, Vec3};
 use nalgebra::{Quaternion, Vector3};
+use ragdoll::{clamp_whiplash, spawn_jointed_ragdoll_bodies};
 use rapier3d::parry::utils::Array2;
 use rapier3d::prelude::{
     BroadPhaseBvh, CCDSolver, ColliderBuilder, ColliderHandle, ColliderSet, DefaultBroadPhase,
@@ -17,13 +24,13 @@ use rapier3d::prelude::{
     PhysicsPipeline, Pose, QueryFilter, Ray, RigidBodyBuilder, RigidBodyHandle, RigidBodySet,
     Rotation, SoftBodySet, Vec3 as RVec3,
 };
+use shapes::build_rapier_collider;
 use std::collections::{BTreeMap, VecDeque};
 
 const ITEM_SOLVER_ITERS: usize = 4;
 const RAGDOLL_SOLVER_ITERS: usize = 12;
 const DYNAMIC_CCD_SPEED_MIN: f32 = 2.5;
 const DYNAMIC_CCD_SPEED_MAX: f32 = 4.0;
-const RAGDOLL_MAX_WHIPLASH_DV: f32 = 3.5;
 
 #[inline]
 pub fn lh_to_rh_polar(v: Vec3) -> RVec3 {
@@ -55,14 +62,6 @@ pub struct BoneCapsuleHitbox {
 struct HitboxFrameSnapshot {
     tick: u64,
     capsules: Vec<BoneCapsuleHitbox>,
-}
-
-/// Double-buffered ragdoll pose entry avoiding per-frame heap allocations.
-#[derive(Clone, Debug)]
-pub struct RagdollNodeState {
-    pub body: RigidBodyHandle,
-    pub last_pos: Vec3,
-    pub frozen: bool,
 }
 
 /// Deterministic `rapier3d 0.36` simulation wrapper.
@@ -135,7 +134,6 @@ impl PhysicsWorld {
         let mut heights = Array2::new(nrows, ncols, vec![0.0_f32; nrows * ncols]);
         for z in 0..nrows {
             for x in 0..ncols {
-                // Flip Z index when converting LH Y-Up -> RH Y-Up.
                 let src_z = nrows - 1 - z;
                 heights[(z, x)] = hf.heights[src_z * ncols + x];
             }
@@ -151,6 +149,33 @@ impl PhysicsWorld {
             .friction(0.85)
             .build();
         self.heightfield_collider = Some(self.colliders.insert(collider));
+    }
+
+    /// Adds a static or dynamic body with compound Box/Sphere/Capsule/ConvexHull shapes.
+    pub fn add_compound_body(
+        &mut self,
+        entity: EntityId,
+        pos_lh: Vec3,
+        compound: &CompoundCollider,
+        is_dynamic: bool,
+    ) -> RigidBodyHandle {
+        let builder = if is_dynamic {
+            RigidBodyBuilder::dynamic()
+                .linear_damping(0.25)
+                .angular_damping(0.35)
+        } else {
+            RigidBodyBuilder::fixed()
+        };
+        let handle = self
+            .bodies
+            .insert(builder.translation(lh_to_rh_polar(pos_lh)).build());
+        for (local, shape) in &compound.parts {
+            let col = build_rapier_collider(shape, local, 0.85, 0.15).build();
+            self.colliders
+                .insert_with_parent(col, handle, &mut self.bodies);
+        }
+        self.entity_bodies.insert(entity, handle);
+        handle
     }
 
     /// Adds a dynamic body with velocity-gated CCD heuristic and rolling resistance damping.
@@ -182,15 +207,14 @@ impl PhysicsWorld {
         handle
     }
 
-    /// Spawns a compact multi-node ragdoll with whiplash velocity clamping for death impacts.
+    /// Spawns a compact 2-node ragdoll with whiplash clamping (backward-compatible helper).
     pub fn spawn_ragdoll(&mut self, entity: EntityId, hip_pos_lh: Vec3, impulse_lh: Vec3) {
-        let clamped_dv = if impulse_lh.magnitude() > RAGDOLL_MAX_WHIPLASH_DV {
-            impulse_lh.normalize() * RAGDOLL_MAX_WHIPLASH_DV
-        } else {
-            impulse_lh
-        };
+        let clamped_dv = clamp_whiplash(impulse_lh);
         let mut nodes = Vec::with_capacity(2);
-        for (idx, offset_y) in [0.9_f32, 1.45_f32].into_iter().enumerate() {
+        for (idx, (name, offset_y)) in [("pelvis", 0.9_f32), ("chest", 1.45_f32)]
+            .into_iter()
+            .enumerate()
+        {
             let body = RigidBodyBuilder::dynamic()
                 .translation(lh_to_rh_polar(hip_pos_lh + Vec3::new(0.0, offset_y, 0.0)))
                 .linvel(lh_to_rh_polar(clamped_dv * (1.0 + idx as f32 * 0.25)))
@@ -206,11 +230,42 @@ impl PhysicsWorld {
                 .insert_with_parent(col, handle, &mut self.bodies);
             nodes.push(RagdollNodeState {
                 body: handle,
+                bone_name: name.to_owned(),
                 last_pos: hip_pos_lh + Vec3::new(0.0, offset_y, 0.0),
                 frozen: false,
             });
         }
         self.ragdolls.insert(entity, nodes);
+    }
+
+    /// Spawns a data-driven joint-limited ragdoll matched to a live skeleton pose.
+    pub fn spawn_jointed_ragdoll(
+        &mut self,
+        entity: EntityId,
+        skeleton: &SkeletonAsset,
+        pose: &AnimationPose,
+        owner_world: &Mat4,
+        impulse_lh: Vec3,
+        profile: &RagdollProfile,
+    ) {
+        let nodes = spawn_jointed_ragdoll_bodies(
+            &mut self.bodies,
+            &mut self.colliders,
+            &mut self.impulse_joints,
+            skeleton,
+            pose,
+            owner_world,
+            impulse_lh,
+            profile,
+        );
+        self.ragdolls.insert(entity, nodes);
+    }
+
+    pub fn ragdoll_positions(&self, entity: EntityId) -> Vec<Vec3> {
+        self.ragdolls
+            .get(&entity)
+            .map(|ns| ns.iter().map(|n| n.last_pos).collect())
+            .unwrap_or_default()
     }
 
     pub fn entity_position(&self, entity: EntityId) -> Option<Vec3> {
@@ -229,13 +284,11 @@ impl PhysicsWorld {
     /// Steps Rapier3D deterministically with adaptive solver iterations (`4` item / `12` ragdoll).
     pub fn step(&mut self, dt_sec: f32) {
         self.params.dt = dt_sec;
-        let has_ragdoll = self.active_ragdoll_count() > 0;
-        self.params.num_solver_iterations = if has_ragdoll {
+        self.params.num_solver_iterations = if self.active_ragdoll_count() > 0 {
             RAGDOLL_SOLVER_ITERS
         } else {
             ITEM_SOLVER_ITERS
         };
-
         self.pipeline.step(
             self.gravity,
             &self.params,
@@ -251,8 +304,6 @@ impl PhysicsWorld {
             &(),
             &(),
         );
-
-        // Zero-alloc double-buffer pose swap & frozen ragdoll sleep skip.
         self.pose_back.clear();
         for (&eid, nodes) in &mut self.ragdolls {
             let mut positions = Vec::with_capacity(nodes.len());
@@ -263,8 +314,7 @@ impl PhysicsWorld {
                 }
                 if let Some(body) = self.bodies.get(node.body) {
                     let pos = rh_to_lh_polar(body.translation());
-                    let spd = body.linvel().length();
-                    if spd < 0.05 && body.is_sleeping() {
+                    if body.linvel().length() < 0.05 && body.is_sleeping() {
                         node.frozen = true;
                     }
                     node.last_pos = pos;
@@ -292,7 +342,6 @@ impl PhysicsWorld {
         Some((toi, origin_lh + ndir * toi))
     }
 
-    /// Records a bone-capsule hitbox snapshot for FPS lag-compensated rewind checks.
     pub fn record_hitbox_snapshot(&mut self, tick: u64, capsules: Vec<BoneCapsuleHitbox>) {
         if self.rewind_ring.len() >= self.rewind_capacity {
             self.rewind_ring.pop_front();
@@ -301,7 +350,6 @@ impl PhysicsWorld {
             .push_back(HitboxFrameSnapshot { tick, capsules });
     }
 
-    /// Tests a ray against the rewound bone-capsule hitboxes captured at `target_tick`.
     pub fn raycast_hitbox_at_tick(
         &self,
         target_tick: u64,
@@ -318,7 +366,7 @@ impl PhysicsWorld {
         let ray_end = origin + ndir * max_dist.max(0.0);
         let mut best: Option<(EntityId, String, f32)> = None;
         for cap in &snap.capsules {
-            let (dist_sq, s_frac) =
+            let (dist_sq, s_frac, _t_frac) =
                 closest_points_segments_dist_sq(origin, ray_end, cap.start, cap.end);
             let hit_dist = s_frac * max_dist.max(0.0);
             if dist_sq <= cap.radius * cap.radius
@@ -331,8 +379,13 @@ impl PhysicsWorld {
     }
 }
 
-/// Computes exact squared distance and ray parameter `s ∈ [0, 1]` between segments `p1..q1` and `p2..q2`.
-fn closest_points_segments_dist_sq(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (f32, f32) {
+/// Computes exact squared distance and `(s, t) ∈ [0, 1]` between segments `p1..q1` and `p2..q2`.
+pub(crate) fn closest_points_segments_dist_sq(
+    p1: Vec3,
+    q1: Vec3,
+    p2: Vec3,
+    q2: Vec3,
+) -> (f32, f32, f32) {
     let d1 = q1 - p1;
     let d2 = q2 - p2;
     let r = p1 - p2;
@@ -368,10 +421,9 @@ fn closest_points_segments_dist_sq(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> (f
     };
     let c1 = p1 + d1 * s;
     let c2 = p2 + d2 * t;
-    ((c1 - c2).magnitude_squared(), s)
+    ((c1 - c2).magnitude_squared(), s, t)
 }
 
-/// Helper verifying LH->RH quaternion preserves unit norm.
 pub fn verify_quat_roundtrip_norm(q: Vector3<f32>) -> f32 {
     let qq = Quaternion::new(1.0, q.x, q.y, q.z).normalize();
     lh_to_rh_quat(qq).length()
@@ -387,12 +439,11 @@ mod tests {
         let hf = HeightField::flat(11, 11, 2.0, 0.0);
         pw.set_heightfield(&hf);
         pw.step(1.0 / 60.0);
-
         let (toi, hit_pt) = pw
             .raycast(Vec3::new(0.0, 5.0, 0.0), Vec3::new(0.0, -5.0, 0.0), 20.0)
             .expect("hits ground");
-        assert!((toi - 5.0).abs() < 0.05, "expected toi ~5.0, got {toi}");
-        assert!(hit_pt.y.abs() < 0.05, "expected ground hit, got {hit_pt:?}");
+        assert!((toi - 5.0).abs() < 0.05);
+        assert!(hit_pt.y.abs() < 0.05);
 
         let target = EntityId::new(1, 1);
         pw.record_hitbox_snapshot(
@@ -405,7 +456,6 @@ mod tests {
                 radius: 0.2,
             }],
         );
-        // Aim at upper tip (y = 1.95) where midpoint projection missed previously.
         let hit = pw
             .raycast_hitbox_at_tick(7, Vec3::new(0.0, 1.95, 0.0), Vec3::new(0.0, 0.0, 1.0), 10.0)
             .expect("hits tall capsule tip");

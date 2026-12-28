@@ -1,12 +1,14 @@
 use crate::capture::{compute_camera_relative_matrices, encode_rgba8_png, project_entity_bboxes};
+use crate::rg_executor::execute_compiled_graph;
 use crate::rhi::{MaterialParams, OffscreenFrameResult, RenderError, WindowFrameMetrics};
-use crate::rhi_vk::context::cmd_image_barrier2;
 use crate::rhi_vk::pipeline::{CameraUniformData, DrawPushConstants};
 use crate::rhi_vk::renderer::VkRenderer;
+use crate::rhi_vk::rg_backend::VkRgSink;
 use crate::rhi_vk::swapchain::MAX_FRAMES_IN_FLIGHT;
 use ash::vk;
 use core_math::safe_normalize;
 use core_schema::{OffscreenRenderTelemetry, RenderFramePacket};
+use std::collections::BTreeMap;
 
 impl VkRenderer {
     #[allow(unsafe_code)]
@@ -23,9 +25,37 @@ impl VkRenderer {
         &mut self,
         packet: &RenderFramePacket,
     ) -> Result<(Vec<u8>, OffscreenFrameResult), RenderError> {
+        self.execute_offscreen_frame(packet, self.postfx.is_some())
+    }
+
+    #[allow(unsafe_code)]
+    pub fn render_offscreen_lookdev(
+        &mut self,
+        packet: &RenderFramePacket,
+    ) -> Result<(Vec<u8>, OffscreenFrameResult), RenderError> {
+        self.execute_offscreen_frame(packet, self.postfx.is_some())
+    }
+
+    /// Unified offscreen frame path powered by the executable `RenderGraph`.
+    #[allow(unsafe_code)]
+    pub(crate) fn execute_offscreen_frame(
+        &mut self,
+        packet: &RenderFramePacket,
+        enable_lookdev: bool,
+    ) -> Result<(Vec<u8>, OffscreenFrameResult), RenderError> {
         let width = self.offscreen.width;
         let height = self.offscreen.height;
-        self.update_camera_ubo(packet, width, height)?;
+        let enable_aov = self.aov_config.enabled && self.aov_pass.is_some();
+        self.rg_runtime.ensure_compiled(
+            &self.ctx,
+            &mut self.vram_pool,
+            self.dual_res,
+            enable_lookdev,
+            enable_aov,
+            true,
+        )?;
+        let (iw, ih) = self.dual_res.internal_extent();
+        self.update_camera_ubo(packet, iw, ih)?;
 
         let alloc = vk::CommandBufferAllocateInfo::default()
             .command_pool(self.ctx.command_pool)
@@ -36,100 +66,90 @@ impl VkRenderer {
         let begin = vk::CommandBufferBeginInfo::default()
             .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
 
-        let (draw_count, triangle_count) = unsafe {
+        unsafe {
             self.ctx
                 .device
                 .begin_command_buffer(cmd, &begin)
                 .map_err(|err| RenderError::Vulkan(err.to_string()))?;
             self.profiler.reset_for_frame(&self.ctx.device, cmd);
-            let pass_handle = self
-                .profiler
-                .begin_pass(&self.ctx.device, cmd, "static_pbr_pass");
+        }
 
-            cmd_image_barrier2(
-                &self.ctx.device,
+        let mut draw_count = 0usize;
+        let mut triangle_count = 0u64;
+        let rg_stats = {
+            let compiled = self
+                .rg_runtime
+                .compiled
+                .as_ref()
+                .expect("compiled by ensure_compiled");
+            let mut sink = VkRgSink {
+                device: &self.ctx.device,
                 cmd,
-                self.offscreen.color.image,
-                vk::ImageAspectFlags::COLOR,
-                0,
-                1,
-                vk::ImageLayout::UNDEFINED,
-                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
-                vk::AccessFlags2::NONE,
-                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
-                vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
-            );
-            cmd_image_barrier2(
-                &self.ctx.device,
-                cmd,
-                self.offscreen.depth.image,
-                vk::ImageAspectFlags::DEPTH,
-                0,
-                1,
-                vk::ImageLayout::UNDEFINED,
-                vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
-                vk::AccessFlags2::NONE,
-                vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
-                    | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
-                vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
-            );
-
-            let counts = self.record_scene_pass(
-                cmd,
-                self.offscreen.color.view,
-                self.offscreen.depth.view,
-                width,
-                height,
-                packet,
-            );
-
-            cmd_image_barrier2(
-                &self.ctx.device,
-                cmd,
-                self.offscreen.color.image,
-                vk::ImageAspectFlags::COLOR,
-                0,
-                1,
-                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
-                vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
-                vk::PipelineStageFlags2::TRANSFER,
-                vk::AccessFlags2::TRANSFER_READ,
-            );
-            let copy = [vk::BufferImageCopy {
-                buffer_offset: 0,
-                buffer_row_length: 0,
-                buffer_image_height: 0,
-                image_subresource: vk::ImageSubresourceLayers {
-                    aspect_mask: vk::ImageAspectFlags::COLOR,
-                    mip_level: 0,
-                    base_array_layer: 0,
-                    layer_count: 1,
+                profiler: &mut self.profiler,
+                current_pass_handle: None,
+                compiled,
+                transient_pool: &self.rg_runtime.transient_pool,
+                display_image: self.offscreen.color.image,
+                display_extent: (width, height),
+                internal_extent: (iw, ih),
+                readback_buffer: Some(self.offscreen.readback.buffer),
+                postfx: if enable_lookdev {
+                    self.postfx.as_ref()
+                } else {
+                    None
                 },
-                image_offset: vk::Offset3D { x: 0, y: 0, z: 0 },
-                image_extent: vk::Extent3D {
-                    width,
-                    height,
-                    depth: 1,
+                aov_pass: if enable_aov {
+                    self.aov_pass.as_ref()
+                } else {
+                    None
                 },
-            }];
-            self.ctx.device.cmd_copy_image_to_buffer(
-                cmd,
-                self.offscreen.color.image,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                self.offscreen.readback.buffer,
-                &copy,
-            );
+                aov_cfg: &self.aov_config,
+                layouts: BTreeMap::new(),
+                record_scene: |cb, cv, dv, w, h, pkt| {
+                    let (dc, tc) = record_scene_draws(
+                        &self.ctx.device,
+                        self.pipeline.pipeline,
+                        self.pipeline.pipeline_layout,
+                        &self.fallback_mesh,
+                        self.fallback_set,
+                        &self.meshes,
+                        &self.materials,
+                        self.clear_color,
+                        cb,
+                        cv,
+                        dv,
+                        w,
+                        h,
+                        pkt,
+                    );
+                    draw_count += dc;
+                    triangle_count += tc;
+                },
+            };
+            execute_compiled_graph(&self.rg_runtime.graph, compiled, packet, &mut sink)
+        };
 
-            self.profiler.end_pass(&self.ctx.device, cmd, pass_handle);
+        unsafe {
             self.ctx
                 .device
                 .end_command_buffer(cmd)
                 .map_err(|err| RenderError::Vulkan(err.to_string()))?;
-            counts
+        }
+        let stats = match rg_stats {
+            Ok(mut s) => {
+                s.transient_unaliased_bytes = self.rg_runtime.transient_pool.unaliased_bytes;
+                s.transient_aliased_bytes = self.rg_runtime.transient_pool.aliased_bytes;
+                s.transient_saved_bytes = self.rg_runtime.transient_pool.saved_bytes();
+                s
+            }
+            Err(err) => {
+                unsafe {
+                    self.ctx
+                        .device
+                        .free_command_buffers(self.ctx.command_pool, &[cmd]);
+                }
+                return Err(err);
+            }
         };
 
         let fence = unsafe {
@@ -154,6 +174,7 @@ impl VkRenderer {
         }
         submit_res.map_err(|err| RenderError::Vulkan(err.to_string()))?;
 
+        self.last_rg_stats = stats;
         let (total_gpu_ms, passes) = self.profiler.resolve(&self.ctx.device);
         let mut rgba = vec![0u8; (width as usize) * (height as usize) * 4];
         self.offscreen
@@ -184,6 +205,7 @@ impl VkRenderer {
         ))
     }
 
+    /// Unified windowed swapchain frame path powered by the same executable `RenderGraph`.
     #[allow(unsafe_code)]
     pub fn render_to_window(
         &mut self,
@@ -204,7 +226,6 @@ impl VkRenderer {
                 .wait_for_fences(&[fence], true, u64::MAX)
                 .map_err(|err| RenderError::Vulkan(err.to_string()))?;
         }
-        // Resolve the GPU timestamp recorded during this frame slot's previous submission.
         let gpu_ms = if let Some(sc) = self.swapchain.as_mut()
             && sc.has_submitted[frame_idx]
         {
@@ -213,6 +234,17 @@ impl VkRenderer {
         } else {
             0.0
         };
+
+        let enable_lookdev = self.postfx.is_some();
+        let enable_aov = self.aov_config.enabled && self.aov_pass.is_some();
+        self.rg_runtime.ensure_compiled(
+            &self.ctx,
+            &mut self.vram_pool,
+            self.dual_res,
+            enable_lookdev,
+            enable_aov,
+            false,
+        )?;
 
         let sc = self.swapchain.as_ref().unwrap();
         let acquire_res = unsafe {
@@ -229,9 +261,6 @@ impl VkRenderer {
             Err(err) => return Err(RenderError::Vulkan(err.to_string())),
         };
         let target_image = sc.images[image_index as usize];
-        let target_view = sc.image_views[image_index as usize];
-        let depth_image = sc.depth.image;
-        let depth_view = sc.depth.view;
         let render_finished = sc.render_finished_semaphores[image_index as usize];
 
         unsafe {
@@ -244,81 +273,85 @@ impl VkRenderer {
                 .reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())
                 .map_err(|err| RenderError::Vulkan(err.to_string()))?;
         }
-        self.update_camera_ubo(packet, extent.width, extent.height)?;
+        let (iw, ih) = self.dual_res.internal_extent();
+        self.update_camera_ubo(packet, iw, ih)?;
 
-        let (draw_count, triangle_count) = unsafe {
-            let begin = vk::CommandBufferBeginInfo::default()
-                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        let mut draw_count = 0usize;
+        let mut triangle_count = 0u64;
+        let begin = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        unsafe {
             self.ctx
                 .device
                 .begin_command_buffer(cmd, &begin)
                 .map_err(|err| RenderError::Vulkan(err.to_string()))?;
-            let pass_handle = if let Some(sc) = self.swapchain.as_mut() {
-                sc.profilers[frame_idx].reset_for_frame(&self.ctx.device, cmd);
-                sc.profilers[frame_idx].begin_pass(&self.ctx.device, cmd, "static_pbr_pass")
-            } else {
-                None
+        }
+        let stats = {
+            let sc_mut = self.swapchain.as_mut().unwrap();
+            sc_mut.profilers[frame_idx].reset_for_frame(&self.ctx.device, cmd);
+            let compiled = self
+                .rg_runtime
+                .compiled
+                .as_ref()
+                .expect("compiled by ensure_compiled");
+            let mut sink = VkRgSink {
+                device: &self.ctx.device,
+                cmd,
+                profiler: &mut sc_mut.profilers[frame_idx],
+                current_pass_handle: None,
+                compiled,
+                transient_pool: &self.rg_runtime.transient_pool,
+                display_image: target_image,
+                display_extent: (extent.width, extent.height),
+                internal_extent: (iw, ih),
+                readback_buffer: None,
+                postfx: if enable_lookdev {
+                    self.postfx.as_ref()
+                } else {
+                    None
+                },
+                aov_pass: if enable_aov {
+                    self.aov_pass.as_ref()
+                } else {
+                    None
+                },
+                aov_cfg: &self.aov_config,
+                layouts: BTreeMap::new(),
+                record_scene: |cb, cv, dv, w, h, pkt| {
+                    let (dc, tc) = record_scene_draws(
+                        &self.ctx.device,
+                        self.pipeline.pipeline,
+                        self.pipeline.pipeline_layout,
+                        &self.fallback_mesh,
+                        self.fallback_set,
+                        &self.meshes,
+                        &self.materials,
+                        self.clear_color,
+                        cb,
+                        cv,
+                        dv,
+                        w,
+                        h,
+                        pkt,
+                    );
+                    draw_count += dc;
+                    triangle_count += tc;
+                },
             };
-            cmd_image_barrier2(
-                &self.ctx.device,
-                cmd,
-                target_image,
-                vk::ImageAspectFlags::COLOR,
-                0,
-                1,
-                vk::ImageLayout::UNDEFINED,
-                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
-                vk::AccessFlags2::NONE,
-                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
-                vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
-            );
-            cmd_image_barrier2(
-                &self.ctx.device,
-                cmd,
-                depth_image,
-                vk::ImageAspectFlags::DEPTH,
-                0,
-                1,
-                vk::ImageLayout::UNDEFINED,
-                vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
-                vk::AccessFlags2::NONE,
-                vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
-                    | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
-                vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
-            );
-            let counts = self.record_scene_pass(
-                cmd,
-                target_view,
-                depth_view,
-                extent.width,
-                extent.height,
-                packet,
-            );
-            cmd_image_barrier2(
-                &self.ctx.device,
-                cmd,
-                target_image,
-                vk::ImageAspectFlags::COLOR,
-                0,
-                1,
-                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-                vk::ImageLayout::PRESENT_SRC_KHR,
-                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
-                vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
-                vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
-                vk::AccessFlags2::NONE,
-            );
-            if let Some(sc) = self.swapchain.as_ref() {
-                sc.profilers[frame_idx].end_pass(&self.ctx.device, cmd, pass_handle);
-            }
+            let mut s =
+                execute_compiled_graph(&self.rg_runtime.graph, compiled, packet, &mut sink)?;
+            s.transient_unaliased_bytes = self.rg_runtime.transient_pool.unaliased_bytes;
+            s.transient_aliased_bytes = self.rg_runtime.transient_pool.aliased_bytes;
+            s.transient_saved_bytes = self.rg_runtime.transient_pool.saved_bytes();
+            s
+        };
+        unsafe {
             self.ctx
                 .device
                 .end_command_buffer(cmd)
                 .map_err(|err| RenderError::Vulkan(err.to_string()))?;
-            counts
-        };
+        }
+        self.last_rg_stats = stats;
 
         let wait_sems = [image_available];
         let wait_stages = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
@@ -367,141 +400,6 @@ impl VkRenderer {
     }
 
     #[allow(unsafe_code)]
-    pub(crate) fn record_scene_pass(
-        &self,
-        cmd: vk::CommandBuffer,
-        color_view: vk::ImageView,
-        depth_view: vk::ImageView,
-        width: u32,
-        height: u32,
-        packet: &RenderFramePacket,
-    ) -> (usize, u64) {
-        let color_att = [vk::RenderingAttachmentInfo::default()
-            .image_view(color_view)
-            .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .clear_value(vk::ClearValue {
-                color: vk::ClearColorValue {
-                    float32: self.clear_color,
-                },
-            })];
-        let depth_att = [vk::RenderingAttachmentInfo::default()
-            .image_view(depth_view)
-            .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .clear_value(vk::ClearValue {
-                depth_stencil: vk::ClearDepthStencilValue {
-                    depth: 0.0, // Reversed-Z far clear value.
-                    stencil: 0,
-                },
-            })];
-        let render_info = vk::RenderingInfo::default()
-            .render_area(vk::Rect2D {
-                offset: vk::Offset2D { x: 0, y: 0 },
-                extent: vk::Extent2D { width, height },
-            })
-            .layer_count(1)
-            .color_attachments(&color_att)
-            .depth_attachment(&depth_att[0]);
-
-        let viewport = [vk::Viewport {
-            x: 0.0,
-            y: 0.0,
-            width: width as f32,
-            height: height as f32,
-            min_depth: 0.0,
-            max_depth: 1.0,
-        }];
-        let scissor = [vk::Rect2D {
-            offset: vk::Offset2D { x: 0, y: 0 },
-            extent: vk::Extent2D { width, height },
-        }];
-
-        let mut draw_count = 0usize;
-        let mut triangle_count = 0u64;
-        // SAFETY: Valid dynamic rendering attachments and bound pipeline resources.
-        unsafe {
-            self.ctx.device.cmd_begin_rendering(cmd, &render_info);
-            self.ctx.device.cmd_bind_pipeline(
-                cmd,
-                vk::PipelineBindPoint::GRAPHICS,
-                self.pipeline.pipeline,
-            );
-            self.ctx.device.cmd_set_viewport(cmd, 0, &viewport);
-            self.ctx.device.cmd_set_scissor(cmd, 0, &scissor);
-
-            for draw in packet
-                .opaque_draws
-                .iter()
-                .chain(packet.transparent_draws.iter())
-            {
-                let gpu_mesh = self.meshes.get(&draw.mesh).unwrap_or(&self.fallback_mesh);
-                let (params, desc_set, has_tex) =
-                    if let Some(mat) = self.materials.get(&draw.material) {
-                        (
-                            mat.params,
-                            mat.descriptor_set,
-                            if mat.texture.is_some() { 1.0 } else { 0.0 },
-                        )
-                    } else {
-                        (MaterialParams::default(), self.fallback_set, 0.0)
-                    };
-
-                self.ctx.device.cmd_bind_descriptor_sets(
-                    cmd,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    self.pipeline.pipeline_layout,
-                    0,
-                    &[desc_set],
-                    &[],
-                );
-                let pc = DrawPushConstants {
-                    camera_relative_model: draw.camera_relative_matrix,
-                    base_color_factor: params.base_color_factor,
-                    pbr_params: [
-                        params.roughness,
-                        params.metallic,
-                        params.ambient_strength,
-                        has_tex,
-                    ],
-                };
-                let pc_bytes = std::slice::from_raw_parts(
-                    (&pc as *const DrawPushConstants) as *const u8,
-                    std::mem::size_of::<DrawPushConstants>(),
-                );
-                self.ctx.device.cmd_push_constants(
-                    cmd,
-                    self.pipeline.pipeline_layout,
-                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                    0,
-                    pc_bytes,
-                );
-                self.ctx.device.cmd_bind_vertex_buffers(
-                    cmd,
-                    0,
-                    &[gpu_mesh.vertex_buffer.buffer],
-                    &[0],
-                );
-                self.ctx.device.cmd_bind_index_buffer(
-                    cmd,
-                    gpu_mesh.index_buffer.buffer,
-                    0,
-                    vk::IndexType::UINT32,
-                );
-                self.ctx
-                    .device
-                    .cmd_draw_indexed(cmd, gpu_mesh.index_count, 1, 0, 0, 0);
-                draw_count += 1;
-                triangle_count += u64::from(gpu_mesh.index_count / 3);
-            }
-            self.ctx.device.cmd_end_rendering(cmd);
-        }
-        (draw_count, triangle_count)
-    }
-
-    #[allow(unsafe_code)]
     pub(crate) fn update_camera_ubo(
         &self,
         packet: &RenderFramePacket,
@@ -522,7 +420,6 @@ impl VkRenderer {
                 0.0,
             ],
         };
-        // SAFETY: `CameraUniformData` is `Copy` repr(C) POD bytes.
         let bytes = unsafe {
             std::slice::from_raw_parts(
                 (&ubo as *const CameraUniformData) as *const u8,
@@ -531,6 +428,133 @@ impl VkRenderer {
         };
         self.camera_ubo.write_bytes(&self.ctx.device, bytes)
     }
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+fn record_scene_draws(
+    device: &ash::Device,
+    pipeline: vk::Pipeline,
+    pipeline_layout: vk::PipelineLayout,
+    fallback_mesh: &crate::rhi_vk::resources::GpuMesh,
+    fallback_set: vk::DescriptorSet,
+    meshes: &BTreeMap<core_ids::AssetGuid, crate::rhi_vk::resources::GpuMesh>,
+    materials: &BTreeMap<core_ids::AssetGuid, crate::rhi_vk::renderer::RegisteredMaterial>,
+    clear_color: [f32; 4],
+    cmd: vk::CommandBuffer,
+    color_view: vk::ImageView,
+    depth_view: vk::ImageView,
+    width: u32,
+    height: u32,
+    packet: &RenderFramePacket,
+) -> (usize, u64) {
+    let color_att = [vk::RenderingAttachmentInfo::default()
+        .image_view(color_view)
+        .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .store_op(vk::AttachmentStoreOp::STORE)
+        .clear_value(vk::ClearValue {
+            color: vk::ClearColorValue {
+                float32: clear_color,
+            },
+        })];
+    let depth_att = [vk::RenderingAttachmentInfo::default()
+        .image_view(depth_view)
+        .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .store_op(vk::AttachmentStoreOp::STORE)
+        .clear_value(vk::ClearValue {
+            depth_stencil: vk::ClearDepthStencilValue {
+                depth: 0.0,
+                stencil: 0,
+            },
+        })];
+    let render_info = vk::RenderingInfo::default()
+        .render_area(vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: 0 },
+            extent: vk::Extent2D { width, height },
+        })
+        .layer_count(1)
+        .color_attachments(&color_att)
+        .depth_attachment(&depth_att[0]);
+    let viewport = [vk::Viewport {
+        x: 0.0,
+        y: 0.0,
+        width: width as f32,
+        height: height as f32,
+        min_depth: 0.0,
+        max_depth: 1.0,
+    }];
+    let scissor = [vk::Rect2D {
+        offset: vk::Offset2D { x: 0, y: 0 },
+        extent: vk::Extent2D { width, height },
+    }];
+
+    let mut draw_count = 0usize;
+    let mut triangle_count = 0u64;
+    unsafe {
+        device.cmd_begin_rendering(cmd, &render_info);
+        device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+        device.cmd_set_viewport(cmd, 0, &viewport);
+        device.cmd_set_scissor(cmd, 0, &scissor);
+
+        for draw in packet
+            .opaque_draws
+            .iter()
+            .chain(packet.transparent_draws.iter())
+        {
+            let gpu_mesh = meshes.get(&draw.mesh).unwrap_or(fallback_mesh);
+            let (params, desc_set, has_tex) = if let Some(mat) = materials.get(&draw.material) {
+                (
+                    mat.params,
+                    mat.descriptor_set,
+                    if mat.texture.is_some() { 1.0 } else { 0.0 },
+                )
+            } else {
+                (MaterialParams::default(), fallback_set, 0.0)
+            };
+            device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                pipeline_layout,
+                0,
+                &[desc_set],
+                &[],
+            );
+            let pc = DrawPushConstants {
+                camera_relative_model: draw.camera_relative_matrix,
+                base_color_factor: params.base_color_factor,
+                pbr_params: [
+                    params.roughness,
+                    params.metallic,
+                    params.ambient_strength,
+                    has_tex,
+                ],
+            };
+            let pc_bytes = std::slice::from_raw_parts(
+                (&pc as *const DrawPushConstants) as *const u8,
+                std::mem::size_of::<DrawPushConstants>(),
+            );
+            device.cmd_push_constants(
+                cmd,
+                pipeline_layout,
+                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                0,
+                pc_bytes,
+            );
+            device.cmd_bind_vertex_buffers(cmd, 0, &[gpu_mesh.vertex_buffer.buffer], &[0]);
+            device.cmd_bind_index_buffer(
+                cmd,
+                gpu_mesh.index_buffer.buffer,
+                0,
+                vk::IndexType::UINT32,
+            );
+            device.cmd_draw_indexed(cmd, gpu_mesh.index_count, 1, 0, 0, 0);
+            draw_count += 1;
+            triangle_count += u64::from(gpu_mesh.index_count / 3);
+        }
+        device.cmd_end_rendering(cmd);
+    }
+    (draw_count, triangle_count)
 }
 
 fn mat4_to_cols(m: &nalgebra::Matrix4<f32>) -> [[f32; 4]; 4] {

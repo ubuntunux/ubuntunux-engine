@@ -8,9 +8,11 @@ use core_math::{Aabb, SeededRng, Transform, Vec3};
 use core_schema::{LookDevPostFxSettings, RenderFramePacket, TuningStore, UiDrawCmd};
 use sim_kits::agent_ai::{
     ActionRhythmState, AffectDrive, AffectVector, NeuralMemoryGraph, PlayPatternTracker,
-    StoryletBeat, StoryletDirector, StoryletTone, UtilityFactors, WardrobeDecision,
-    evaluate_wardrobe_gift,
+    StoryletBeat, StoryletDirector, StoryletTone, UtilityFactors,
 };
+fn should_equip_frontier_lantern(warmth_rating: f32, cold_severity: f32) -> bool {
+    warmth_rating * (0.25 + cold_severity * 0.75) + 0.6 * 0.35 + 0.5 * 0.25 >= 0.65
+}
 use sim_world::{
     RenderMeshBinding, SimConfig, SimPhase, SimPlugin, SimSchedule, SimSystem, SimWorld,
 };
@@ -453,9 +455,7 @@ impl FrontierSim {
                         .entry("sunstone_relic".to_owned())
                         .or_insert(0) += 1;
                     self.gold += 8.0;
-                    if !self.lantern_gifted
-                        && evaluate_wardrobe_gift(0.85, 0.7, 0.6, 0.5) == WardrobeDecision::EquipNow
-                    {
+                    if !self.lantern_gifted && should_equip_frontier_lantern(0.85, 0.7) {
                         self.lantern_gifted = true;
                         *self
                             .inventory

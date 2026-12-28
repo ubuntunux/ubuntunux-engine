@@ -4,6 +4,7 @@
 //! consume [`core_schema::VirtualAssetIo`] with zero direct `std::fs` calls.
 
 mod assets;
+mod assets_skinned;
 mod capture;
 mod filmstrip;
 pub mod font;
@@ -11,31 +12,73 @@ pub mod lod;
 pub mod passes;
 mod procedural;
 pub mod render_graph;
+mod render_graph_types;
+pub mod rg_executor;
 mod rhi;
 pub mod rhi_vk;
 pub mod skinning;
 pub mod sprite2d;
 pub mod ssim;
+pub mod upscaler;
 
 pub use assets::{load_dds_texture, load_gltf_static_mesh};
+pub use assets_skinned::{
+    CpuSkinnedMeshData, SkinnedVertex, load_gltf_anim_clip, load_gltf_skinned_mesh,
+    skeleton_data_to_asset,
+};
 pub use capture::{compute_camera_relative_matrices, encode_rgba8_png, project_entity_bboxes};
 pub use filmstrip::{FilmstripTileInput, apply_debug_aov, compose_filmstrip_grid};
 pub use font::{DynamicFontAtlas, GlyphEntry, KOREAN_FONT_CANDIDATE_PATHS, s_curve_alpha_lut};
 pub use lod::{CdlodMorph, SseLodSelector, StbnCrossfade, octahedral_decode, octahedral_encode};
-pub use passes::{StandardGraphConfig, build_standard_render_graph, coc_from_reverse_z};
+pub use passes::{
+    AovChannelMode, AovInspectConfig, AovInspectorFeature, AovPushConstants, AovTargetInfo,
+    AovViewType, AtmosphereParams, BloomGodRaysConfig, BloomGodRaysFeature, BokehDofConfig,
+    BrunetonAtmosphereFeature, ColorGradeLutPreset, DebugWireFeature, DebugWireVertex,
+    DeferredDecalFeature, DeferredDecalGpu, DeferredLightingFeature, DeferredLightingUniform,
+    DpsmShadowAtlasLayout, DynamicLightProbeFeature, DynamicSurfaceStampFeature,
+    DynamicSurfaceStampRequest, ForwardStylizedFxFeature, FroxelFogConfig,
+    FroxelVolumetricFogFeature, FxTranslucentPushConstants, FxVertex, GpuParticleState,
+    HudTextLabel, LightDataGpu, LightProbeScheduler, MotionBlurConfig, OceanWaterConfig,
+    OceanWaterFeature, ParticleSimPushConstants, ParticlesFxFeature, PhysicalBokehDofFeature,
+    Retro16BitConfig, Retro16BitFeature, ScreenSpaceGiConfig, ScreenSpaceGiFeature,
+    ShadowCsmDpsmFeature, StandardGraphConfig, StylizedFxConfig, StylizedOutlineConfig,
+    StylizedOutlineFeature, TaauRcasConfig, TaauRcasFeature, TexelSnappedCsmCascades,
+    TonemapGradeConfig, TonemapGradeFeature, TonemapOperator, UiOverlayFeature,
+    VelocityMotionBlurFeature, WaterSurfaceKind, build_color_grade_lut32_rgba16f,
+    build_debug_wire_vertices, build_initial_gpu_particles, build_ribbon_trail_vertices,
+    build_standard_render_graph, build_texel_snapped_csm_cascades, build_ui_and_text_overlay_mesh,
+    coc_from_reverse_z, stamp_white_pixel_corner,
+};
 pub use procedural::{
     build_procedural_box_mesh, build_procedural_checker_texture, build_procedural_cylinder_mesh,
     build_procedural_hammer_fighter_mesh, build_solid_rgba_texture,
 };
 pub use render_graph::{
-    CompiledRenderGraph, PassBuilder, RenderFeature, RenderGraph, RenderGraphCompileReport,
-    RgBarrier, RgResourceDesc, RgResourceId, RgResourceKind, RgUsage,
+    CompiledPassBarrier, CompiledPassPlan, CompiledRenderGraph, DualResolutionConfig, PassBuilder,
+    RenderFeature, RenderGraph, RenderGraphCompileReport, RgAliasSlot, RgAliasingPlan, RgBarrier,
+    RgExtentSpace, RgFormat, RgResourceDesc, RgResourceId, RgResourceKind, RgUsage, RgViewDim,
+};
+pub use rg_executor::{
+    LookDevComputeFeature, PresentOrReadbackFeature, ResolveToDisplayFeature,
+    RgFrameExecutionStats, RgGpuCommandSink, RgPassExecContext, ScenePbrInternalFeature,
+    build_runtime_frame_graph, execute_compiled_graph,
 };
 pub use rhi::{
     CpuMeshData, CpuTextureData, MaterialParams, MipSlice, OffscreenFrameResult, RenderError,
     RendererConfig, ShaderBinaryPair, StaticVertex, TextureFormat, WindowFrameMetrics,
 };
-pub use rhi_vk::{VkRenderer, compute_timestamp_mask, timestamp_ticks_to_ms};
+pub use rhi_vk::{
+    CubeImage, DebugWireGpuPipe, DebugWirePushConstants, DeferredLightingPass, DeferredPassReport,
+    DynamicCubemapIbl, EnvironmentPassReport, EnvironmentScenePass, GBufferFrameReport,
+    GBufferIndirectPass, GBufferPushConstants, GlobalFrameUniform, GpuImage3D, InstanceDataGpu,
+    MAX_BINDLESS_TEXTURES, MaterialDataGpu, MeshArenaSlice, NativeOverlayPass, OverlayPassReport,
+    ParticlesFxPass, ParticlesFxPassReport, Phase7cShaderBlobs, Phase7dShaderBlobs,
+    Phase7eShaderBlobs, Phase7fShaderBlobs, Phase9bShaderBlobs, PostFxChainConfig, PostFxChainPass,
+    PostFxPassReport, SHADING_DEFAULT_LIT, SHADING_FOLIAGE, SHADING_STYLIZED_TOON,
+    SHADING_SUBSURFACE_FACE, SHADING_UNLIT, Sprite2dGpuPipe, Sprite2dPushConstants,
+    TransferBenchResult, TranslucentDrawRef, VkRenderer, compute_timestamp_mask, screen_ortho_vk,
+    timestamp_ticks_to_ms,
+};
 pub use skinning::{
     AnimationPose, BoneDef, BoneSocketDef, FaceAtlasUv, MAX_SKIN_BONES, MasterPoseSync,
     SkeletonAsset, SocketAttachment, attenuate_aim_rear_hemisphere, blend_upper_lower_body,
@@ -46,6 +89,10 @@ pub use sprite2d::{
     sort_sprites_2d,
 };
 pub use ssim::{SsimReport, compute_rgba8_ssim};
+pub use upscaler::{
+    RenderUpscaler, TaauRcasUpscaler, UpscalerBackendKind, UpscalerFrameInputs,
+    halton_2_3_jitter_ndc,
+};
 
 #[cfg(test)]
 mod tests {

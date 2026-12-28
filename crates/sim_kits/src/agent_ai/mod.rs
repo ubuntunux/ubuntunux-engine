@@ -14,9 +14,7 @@ pub use mind::{
 };
 pub use self_monitor::{ActionEpisodeTrace, InteroceptiveSnapshot, SelfMonitor};
 pub use synapse::{ActionSynapseEdge, AffectDrive, AffectVector, NeuralMemoryGraph, SynapseEdge};
-pub use utility::{
-    ActionRhythmState, PlayPatternTracker, UtilityFactors, WardrobeDecision, evaluate_wardrobe_gift,
-};
+pub use utility::{ActionRhythmState, PlayPatternTracker, UtilityFactors};
 pub use volition::{
     RecentRefusalState, VolitionEvaluation, VolitionEvaluator, VolitionOutcome, VolitionReason,
     VolitionRequest,

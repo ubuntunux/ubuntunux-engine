@@ -38,10 +38,21 @@ pub enum RuntimeKey {
     F12,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InputEvent {
     Key { key: RuntimeKey, pressed: bool },
     FocusChanged { focused: bool },
+    MouseDelta { dx: f32, dy: f32 },
+    MouseButton { button: u8, pressed: bool },
+    CursorMoved { x: f32, y: f32 },
+}
+
+/// Threading model for `run_engine_loop` (`Phase 9-C`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExecutionThreadingMode {
+    #[default]
+    DeterministicLockstep,
+    PipelinedTwoFrameRing,
 }
 
 /// Startup configuration for [`crate::run_engine_loop`].
@@ -49,6 +60,7 @@ pub enum InputEvent {
 pub struct LoopConfig {
     pub title: String,
     pub mode: RunMode,
+    pub threading_mode: ExecutionThreadingMode,
     pub renderer: RendererConfig,
     pub fixed_dt_sec: f64,
     pub max_fixed_steps_per_frame: u32,
@@ -77,6 +89,7 @@ impl Default for LoopConfig {
         Self {
             title: "ubuntunux-engine".to_owned(),
             mode: RunMode::Headless,
+            threading_mode: ExecutionThreadingMode::DeterministicLockstep,
             renderer: RendererConfig::default(),
             fixed_dt_sec: 1.0 / 60.0,
             max_fixed_steps_per_frame: 5,

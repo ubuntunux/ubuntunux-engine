@@ -1,7 +1,61 @@
 //! Modular Phase 3 `RenderFeature` pass library & standard `RenderGraph` builder.
 
+pub mod aov_inspector;
+pub mod atmosphere;
+pub mod bloom_godrays;
+pub mod bokeh_dof;
+pub mod debug_wire;
+pub mod decal;
+pub mod deferred_light;
+pub mod dynamic_surface;
 pub mod env_fx;
+pub mod froxel_fog;
+pub mod light_probe;
 pub mod lighting;
+pub mod motion_blur;
+pub mod ocean_water;
+pub mod particles_fx;
+pub mod shadow_csm;
+pub mod ss_gi;
+pub mod stylized_fx;
+pub mod taau_rcas;
+pub mod tonemap_grade;
+pub mod ui_overlay;
+
+pub use aov_inspector::{
+    AovChannelMode, AovInspectConfig, AovInspectorFeature, AovPushConstants, AovTargetInfo,
+    AovViewType,
+};
+pub use atmosphere::{AtmosphereParams, BrunetonAtmosphereFeature};
+pub use bloom_godrays::{BloomGodRaysConfig, BloomGodRaysFeature};
+pub use bokeh_dof::{BokehDofConfig, PhysicalBokehDofFeature};
+pub use debug_wire::{DebugWireFeature, DebugWireVertex, build_debug_wire_vertices};
+pub use decal::{DeferredDecalFeature, DeferredDecalGpu};
+pub use deferred_light::{DeferredLightingFeature, DeferredLightingUniform, LightDataGpu};
+pub use dynamic_surface::{DynamicSurfaceStampFeature, DynamicSurfaceStampRequest};
+pub use froxel_fog::{FroxelFogConfig, FroxelVolumetricFogFeature};
+pub use light_probe::{DynamicLightProbeFeature, LightProbeScheduler};
+pub use motion_blur::{MotionBlurConfig, VelocityMotionBlurFeature};
+pub use ocean_water::{OceanWaterConfig, OceanWaterFeature, WaterSurfaceKind};
+pub use particles_fx::{
+    FxTranslucentPushConstants, FxVertex, GpuParticleState, ParticleSimPushConstants,
+    ParticlesFxFeature, build_initial_gpu_particles, build_ribbon_trail_vertices,
+};
+pub use shadow_csm::{
+    DpsmShadowAtlasLayout, ShadowCsmDpsmFeature, TexelSnappedCsmCascades,
+    build_texel_snapped_csm_cascades,
+};
+pub use ss_gi::{ScreenSpaceGiConfig, ScreenSpaceGiFeature};
+pub use stylized_fx::{ForwardStylizedFxFeature, StylizedFxConfig};
+pub use taau_rcas::{TaauRcasConfig, TaauRcasFeature};
+pub use tonemap_grade::{
+    ColorGradeLutPreset, Retro16BitConfig, Retro16BitFeature, StylizedOutlineConfig,
+    StylizedOutlineFeature, TonemapGradeConfig, TonemapGradeFeature, TonemapOperator,
+    build_color_grade_lut32_rgba16f,
+};
+pub use ui_overlay::{
+    HudTextLabel, UiOverlayFeature, build_ui_and_text_overlay_mesh, stamp_white_pixel_corner,
+};
 
 pub use env_fx::{
     CharacterFaceFxFeature, DynamicSurfaceFeature, FftOceanFeature, GaussianSplatFeature,

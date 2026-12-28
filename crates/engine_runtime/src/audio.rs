@@ -21,7 +21,19 @@ pub enum AudioRuntimeError {
     OggDecode(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioBus {
     Master,
@@ -232,6 +244,56 @@ impl SpatialAudioEngine3D {
     pub fn update_instance_position(&mut self, id: u64, pos: Vec3) {
         if let Some(inst) = self.instances.iter_mut().find(|i| i.id == id) {
             inst.position = pos;
+        }
+    }
+
+    pub fn set_instance_volume(&mut self, id: u64, volume: f32) {
+        if let Some(inst) = self.instances.iter_mut().find(|i| i.id == id) {
+            inst.volume = volume.max(0.0);
+        }
+    }
+
+    pub fn stop_instance(&mut self, id: u64) -> bool {
+        let before = self.instances.len();
+        self.instances.retain(|i| i.id != id);
+        self.instances.len() < before
+    }
+
+    pub fn stop_all(&mut self) {
+        self.instances.clear();
+    }
+
+    pub fn has_clip(&self, key: &str) -> bool {
+        self.clips.contains_key(key)
+    }
+
+    pub fn active_voice_count(&self) -> usize {
+        self.instances.len()
+    }
+
+    pub fn active_one_shot_count(&self) -> usize {
+        self.instances.iter().filter(|i| !i.looping).count()
+    }
+
+    /// Steals the lowest effective-gain non-looping voice to enforce voice budget caps.
+    pub fn steal_quietest_one_shot(&mut self) -> bool {
+        let mut worst: Option<(usize, f32)> = None;
+        for (idx, inst) in self.instances.iter().enumerate() {
+            if inst.looping {
+                continue;
+            }
+            let dist = (inst.position - self.listener_pos).magnitude();
+            let atten = (1.0 - dist / inst.max_distance_m).clamp(0.0, 1.0).powi(2);
+            let gain = atten * inst.volume * self.volumes.gain_for(inst.bus);
+            if worst.is_none_or(|(_, best_gain)| gain < best_gain) {
+                worst = Some((idx, gain));
+            }
+        }
+        if let Some((idx, _)) = worst {
+            self.instances.swap_remove(idx);
+            true
+        } else {
+            false
         }
     }
 

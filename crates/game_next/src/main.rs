@@ -124,6 +124,7 @@ fn main() -> Result<()> {
                 LoopConfig {
                     title: "Hearth & Ruin Frontier".to_owned(),
                     mode: run_mode,
+                    threading_mode: engine_runtime::ExecutionThreadingMode::DeterministicLockstep,
                     renderer: RendererConfig {
                         app_name: "game_next".to_owned(),
                         width: 640,
@@ -359,6 +360,7 @@ fn run_verify_e2e(out_dir: &Path) -> Result<()> {
         LoopConfig {
             title: "Hearth & Ruin Frontier E2E".to_owned(),
             mode: RunMode::Headless,
+            threading_mode: engine_runtime::ExecutionThreadingMode::DeterministicLockstep,
             renderer: RendererConfig {
                 app_name: "game_next-e2e".to_owned(),
                 width: 640,

@@ -123,13 +123,13 @@ impl VkSwapchain {
                 &ctx.device,
                 ctx.timestamp_period_ns,
                 ctx.timestamp_valid_bits,
-                4,
+                16,
             ),
             VkGpuProfiler::new(
                 &ctx.device,
                 ctx.timestamp_period_ns,
                 ctx.timestamp_valid_bits,
-                4,
+                16,
             ),
         ];
 
@@ -302,6 +302,14 @@ fn build_swapchain_resources(
         image_count = caps.max_image_count;
     }
 
+    let mut image_usage = vk::ImageUsageFlags::COLOR_ATTACHMENT;
+    if caps
+        .supported_usage_flags
+        .contains(vk::ImageUsageFlags::TRANSFER_DST)
+    {
+        image_usage |= vk::ImageUsageFlags::TRANSFER_DST;
+    }
+
     let sc_info = vk::SwapchainCreateInfoKHR::default()
         .surface(surface)
         .min_image_count(image_count)
@@ -309,7 +317,7 @@ fn build_swapchain_resources(
         .image_color_space(chosen.color_space)
         .image_extent(extent)
         .image_array_layers(1)
-        .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+        .image_usage(image_usage)
         .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
         .pre_transform(caps.current_transform)
         .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)

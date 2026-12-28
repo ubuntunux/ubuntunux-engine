@@ -31,10 +31,12 @@ ash = { version = "0.38", default-features = false, features = ["loaded", "debug
 ash-window = "0.13"
 blake3 = "1.8"
 clap = { version = "4.6", features = ["derive"] }
+cpal = "0.15"
 crossbeam-channel = "0.5"
 ctrlc = { version = "3.5", features = ["termination"] }
 ddsfile = "0.6"
 ed25519-dalek = { version = "2.2", default-features = false, features = ["fast", "std", "zeroize"] }
+gilrs = "0.11"
 gltf = { version = "1.4", default-features = false, features = ["extras", "names"] }
 gpu-allocator = { version = "0.28", default-features = false, features = ["std", "vulkan"] }
 hecs = { version = "0.11", features = ["macros"] }

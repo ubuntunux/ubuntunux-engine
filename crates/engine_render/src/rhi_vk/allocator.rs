@@ -217,6 +217,285 @@ impl L1VramPool {
     }
 }
 
+/// Specification for a transient GPU image that may share memory with non-overlapping images.
+#[derive(Clone, Debug)]
+pub struct AliasedImageSpec {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub depth_or_layers: u32,
+    pub mip_levels: u32,
+    pub image_type: vk::ImageType,
+    pub view_type: vk::ImageViewType,
+    pub format: vk::Format,
+    pub usage: vk::ImageUsageFlags,
+    pub aspect: vk::ImageAspectFlags,
+    pub first_pass: usize,
+    pub last_pass: usize,
+}
+
+pub struct AliasedImage {
+    pub name: String,
+    pub image: vk::Image,
+    pub view: vk::ImageView,
+    pub format: vk::Format,
+    pub width: u32,
+    pub height: u32,
+    pub depth_or_layers: u32,
+    pub mip_levels: u32,
+    pub aspect: vk::ImageAspectFlags,
+    pub block_index: usize,
+    pub size_bytes: u64,
+}
+
+pub struct AliasedMemoryBlock {
+    allocation: Option<Allocation>,
+    pub size_bytes: u64,
+    #[allow(dead_code)]
+    pub memory_type_bits: u32,
+    #[allow(dead_code)]
+    pub last_pass: usize,
+}
+
+/// Pool of transient `vk::Image`s backed by shared `gpu-allocator` memory blocks via `VK_IMAGE_CREATE_ALIAS_BIT`.
+#[derive(Default)]
+pub struct AliasedTransientPool {
+    pub images: Vec<AliasedImage>,
+    blocks: Vec<AliasedMemoryBlock>,
+    pub unaliased_bytes: u64,
+    pub aliased_bytes: u64,
+}
+
+impl AliasedTransientPool {
+    pub fn saved_bytes(&self) -> u64 {
+        self.unaliased_bytes.saturating_sub(self.aliased_bytes)
+    }
+
+    pub fn block_count(&self) -> usize {
+        self.blocks.len()
+    }
+
+    pub fn find_image(&self, name: &str) -> Option<&AliasedImage> {
+        self.images.iter().find(|img| img.name == name)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.images.is_empty() && self.blocks.is_empty()
+    }
+}
+
+impl L1VramPool {
+    /// Creates transient images and packs non-overlapping lifetimes into shared GPU memory blocks.
+    #[allow(unsafe_code)]
+    pub fn allocate_aliased_images(
+        &mut self,
+        device: &ash::Device,
+        specs: &[AliasedImageSpec],
+    ) -> Result<AliasedTransientPool, RenderError> {
+        if specs.is_empty() {
+            return Ok(AliasedTransientPool::default());
+        }
+        let allocator = self
+            .allocator
+            .as_mut()
+            .ok_or_else(|| RenderError::Vulkan("L1VramPool already shut down".to_owned()))?;
+
+        // Sort specs by (first_pass, last_pass) while remembering original order.
+        let mut ordered: Vec<(usize, &AliasedImageSpec)> = specs.iter().enumerate().collect();
+        ordered.sort_by_key(|&(_, s)| (s.first_pass, s.last_pass));
+
+        struct PendingImage<'a> {
+            spec: &'a AliasedImageSpec,
+            image: vk::Image,
+            reqs: vk::MemoryRequirements,
+            block_index: usize,
+        }
+
+        let mut pending: Vec<PendingImage<'_>> = Vec::with_capacity(specs.len());
+        struct BlockPlan {
+            size: u64,
+            alignment: u64,
+            mem_type_bits: u32,
+            last_pass: usize,
+        }
+        let mut plans: Vec<BlockPlan> = Vec::new();
+        let mut unaliased_bytes = 0u64;
+
+        for (_, spec) in ordered {
+            let mut flags = vk::ImageCreateFlags::ALIAS;
+            let (depth, layers) = match spec.view_type {
+                vk::ImageViewType::CUBE => {
+                    flags |= vk::ImageCreateFlags::CUBE_COMPATIBLE;
+                    (1, 6)
+                }
+                vk::ImageViewType::TYPE_2D_ARRAY => (1, spec.depth_or_layers.max(1)),
+                vk::ImageViewType::TYPE_3D => (spec.depth_or_layers.max(1), 1),
+                _ => (1, 1),
+            };
+            let info = vk::ImageCreateInfo::default()
+                .flags(flags)
+                .image_type(spec.image_type)
+                .format(spec.format)
+                .extent(vk::Extent3D {
+                    width: spec.width.max(1),
+                    height: spec.height.max(1),
+                    depth,
+                })
+                .mip_levels(spec.mip_levels.max(1))
+                .array_layers(layers)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .tiling(vk::ImageTiling::OPTIMAL)
+                .usage(spec.usage)
+                .sharing_mode(vk::SharingMode::EXCLUSIVE)
+                .initial_layout(vk::ImageLayout::UNDEFINED);
+            // SAFETY: Valid logical device and image create info.
+            let image = unsafe { device.create_image(&info, None) }
+                .map_err(|err| RenderError::Vulkan(err.to_string()))?;
+            let reqs = unsafe { device.get_image_memory_requirements(image) };
+            unaliased_bytes = unaliased_bytes.saturating_add(reqs.size);
+
+            let block_index = if let Some((idx, bp)) =
+                plans.iter_mut().enumerate().find(|(_, bp)| {
+                    bp.last_pass < spec.first_pass
+                        && (bp.mem_type_bits & reqs.memory_type_bits) != 0
+                }) {
+                bp.size = bp.size.max(reqs.size);
+                bp.alignment = bp.alignment.max(reqs.alignment);
+                bp.mem_type_bits &= reqs.memory_type_bits;
+                bp.last_pass = spec.last_pass;
+                idx
+            } else {
+                let idx = plans.len();
+                plans.push(BlockPlan {
+                    size: reqs.size,
+                    alignment: reqs.alignment,
+                    mem_type_bits: reqs.memory_type_bits,
+                    last_pass: spec.last_pass,
+                });
+                idx
+            };
+
+            pending.push(PendingImage {
+                spec,
+                image,
+                reqs,
+                block_index,
+            });
+        }
+
+        let mut blocks: Vec<AliasedMemoryBlock> = Vec::with_capacity(plans.len());
+        let mut aliased_bytes = 0u64;
+        for (idx, bp) in plans.iter().enumerate() {
+            let alloc = allocator
+                .allocate(&AllocationCreateDesc {
+                    name: &format!("rg_transient_block_{idx}"),
+                    requirements: vk::MemoryRequirements {
+                        size: bp.size,
+                        alignment: bp.alignment,
+                        memory_type_bits: bp.mem_type_bits,
+                    },
+                    location: MemoryLocation::GpuOnly,
+                    linear: false,
+                    allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+                })
+                .map_err(|err| {
+                    for p in &pending {
+                        unsafe { device.destroy_image(p.image, None) };
+                    }
+                    RenderError::Vulkan(format!("aliased block alloc failed: {err}"))
+                })?;
+            self.active_allocations += 1;
+            self.total_allocated_bytes += bp.size;
+            aliased_bytes = aliased_bytes.saturating_add(bp.size);
+            blocks.push(AliasedMemoryBlock {
+                allocation: Some(alloc),
+                size_bytes: bp.size,
+                memory_type_bits: bp.mem_type_bits,
+                last_pass: bp.last_pass,
+            });
+        }
+
+        let mut images = Vec::with_capacity(pending.len());
+        for p in pending {
+            let blk_alloc = blocks[p.block_index]
+                .allocation
+                .as_ref()
+                .expect("block allocation live");
+            // SAFETY: Image was created with ALIAS flag and block meets max size/alignment/type.
+            unsafe { device.bind_image_memory(p.image, blk_alloc.memory(), blk_alloc.offset()) }
+                .map_err(|err| RenderError::Vulkan(format!("bind aliased image failed: {err}")))?;
+            let layer_count = match p.spec.view_type {
+                vk::ImageViewType::CUBE => 6,
+                vk::ImageViewType::TYPE_2D_ARRAY => p.spec.depth_or_layers.max(1),
+                _ => 1,
+            };
+            let view_info = vk::ImageViewCreateInfo::default()
+                .image(p.image)
+                .view_type(p.spec.view_type)
+                .format(p.spec.format)
+                .subresource_range(vk::ImageSubresourceRange {
+                    aspect_mask: p.spec.aspect,
+                    base_mip_level: 0,
+                    level_count: p.spec.mip_levels.max(1),
+                    base_array_layer: 0,
+                    layer_count,
+                });
+            let view = unsafe { device.create_image_view(&view_info, None) }
+                .map_err(|err| RenderError::Vulkan(err.to_string()))?;
+            images.push(AliasedImage {
+                name: p.spec.name.clone(),
+                image: p.image,
+                view,
+                format: p.spec.format,
+                width: p.spec.width.max(1),
+                height: p.spec.height.max(1),
+                depth_or_layers: p.spec.depth_or_layers.max(1),
+                mip_levels: p.spec.mip_levels.max(1),
+                aspect: p.spec.aspect,
+                block_index: p.block_index,
+                size_bytes: p.reqs.size,
+            });
+        }
+
+        Ok(AliasedTransientPool {
+            images,
+            blocks,
+            unaliased_bytes,
+            aliased_bytes,
+        })
+    }
+
+    /// Destroys all aliased images/views first and then frees each shared block once.
+    #[allow(unsafe_code)]
+    pub fn free_aliased_pool(&mut self, device: &ash::Device, pool: &mut AliasedTransientPool) {
+        for mut img in pool.images.drain(..) {
+            if img.view != vk::ImageView::null() {
+                // SAFETY: Caller ensures GPU work referencing pool has completed.
+                unsafe { device.destroy_image_view(img.view, None) };
+                img.view = vk::ImageView::null();
+            }
+            if img.image != vk::Image::null() {
+                unsafe { device.destroy_image(img.image, None) };
+                img.image = vk::Image::null();
+            }
+        }
+        if let Some(allocator) = self.allocator.as_mut() {
+            for mut blk in pool.blocks.drain(..) {
+                if let Some(alloc) = blk.allocation.take() {
+                    let _ = allocator.free(alloc);
+                    self.active_allocations = self.active_allocations.saturating_sub(1);
+                    self.total_allocated_bytes =
+                        self.total_allocated_bytes.saturating_sub(blk.size_bytes);
+                }
+            }
+        } else {
+            pool.blocks.clear();
+        }
+        pool.unaliased_bytes = 0;
+        pool.aliased_bytes = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +543,59 @@ mod tests {
         ctx.destroy();
         assert_eq!(errs, 0, "unexpected VVL errors");
         assert_eq!(warns, 0, "unexpected VVL warnings");
+    }
+
+    #[test]
+    fn l1_vram_pool_aliases_non_overlapping_transient_images() {
+        let Ok(ctx) = VkContext::new("l1_alias_test", true, true, &[], false) else {
+            return;
+        };
+        let mut pool = L1VramPool::new(&ctx, DEFAULT_UPLOAD_BUDGET_BYTES).unwrap();
+        let specs = [
+            AliasedImageSpec {
+                name: "rt_early".to_owned(),
+                width: 512,
+                height: 512,
+                depth_or_layers: 1,
+                mip_levels: 1,
+                image_type: vk::ImageType::TYPE_2D,
+                view_type: vk::ImageViewType::TYPE_2D,
+                format: vk::Format::R8G8B8A8_UNORM,
+                usage: vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC,
+                aspect: vk::ImageAspectFlags::COLOR,
+                first_pass: 0,
+                last_pass: 0,
+            },
+            AliasedImageSpec {
+                name: "rt_late".to_owned(),
+                width: 512,
+                height: 512,
+                depth_or_layers: 1,
+                mip_levels: 1,
+                image_type: vk::ImageType::TYPE_2D,
+                view_type: vk::ImageViewType::TYPE_2D,
+                format: vk::Format::R8G8B8A8_UNORM,
+                usage: vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_DST,
+                aspect: vk::ImageAspectFlags::COLOR,
+                first_pass: 2,
+                last_pass: 3,
+            },
+        ];
+        let mut aliased = pool.allocate_aliased_images(&ctx.device, &specs).unwrap();
+        assert_eq!(aliased.images.len(), 2);
+        assert_eq!(aliased.block_count(), 1);
+        assert!(
+            aliased.saved_bytes() > 0,
+            "expected real VRAM aliasing savings"
+        );
+        pool.free_aliased_pool(&ctx.device, &mut aliased);
+        assert_eq!(pool.active_allocations, 0);
+
+        let (errs, warns) = ctx.validation_counts();
+        pool.shutdown(&ctx.device);
+        let mut ctx = ctx;
+        ctx.destroy();
+        assert_eq!(errs, 0);
+        assert_eq!(warns, 0);
     }
 }

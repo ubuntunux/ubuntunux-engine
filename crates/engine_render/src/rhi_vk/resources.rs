@@ -425,7 +425,9 @@ impl OffscreenTargets {
             height,
             1,
             vk::Format::R8G8B8A8_SRGB,
-            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT
+                | vk::ImageUsageFlags::TRANSFER_SRC
+                | vk::ImageUsageFlags::TRANSFER_DST,
             vk::ImageAspectFlags::COLOR,
         )?;
         let depth = GpuImage::create_2d(

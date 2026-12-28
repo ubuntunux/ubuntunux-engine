@@ -2,6 +2,10 @@
 //! ground/jump (coyote + buffer)/swim/flight locomotion strategies, and `_camera_collision`
 //! spring-arm camera rig (`ADR-008`, `ADR-009`).
 
+pub use crate::motor_kinematic::{
+    KinematicCharacterMotor, KinematicMotorConfig, KinematicMotorInput, KinematicMotorStepReport,
+    separate_actor_capsules,
+};
 use crate::spatial::{CollisionBvh, HeightField, LAYER_CAMERA_COLLISION};
 use core_ids::EntityId;
 use core_math::{Vec3, safe_normalize};

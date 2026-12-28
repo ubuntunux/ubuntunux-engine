@@ -9,7 +9,6 @@
 //! - Serializable `TypedResources`
 
 use core_ids::EntityId;
-use core_math::Vec3;
 use core_schema::TuningStore;
 use rayon::prelude::*;
 use schemars::JsonSchema;
@@ -112,41 +111,6 @@ impl RelationTable {
             dsts.retain(|&d| d != entity);
             *src != entity && !dsts.is_empty()
         });
-    }
-}
-
-/// Local visual-only effect entry isolated from deterministic simulation hashing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CosmeticEffect {
-    pub kind: String,
-    pub position: Vec3,
-    pub ttl_ticks: u32,
-}
-
-/// Isolated cosmetic world for sparks, dust, decals, and footprints (`ADR-008`).
-#[derive(Clone, Debug, Default)]
-pub struct CosmeticWorld {
-    effects: Vec<CosmeticEffect>,
-}
-
-impl CosmeticWorld {
-    pub fn spawn(&mut self, kind: impl Into<String>, position: Vec3, ttl_ticks: u32) {
-        self.effects.push(CosmeticEffect {
-            kind: kind.into(),
-            position,
-            ttl_ticks: ttl_ticks.max(1),
-        });
-    }
-
-    pub fn tick(&mut self) {
-        self.effects.retain_mut(|ef| {
-            ef.ttl_ticks = ef.ttl_ticks.saturating_sub(1);
-            ef.ttl_ticks > 0
-        });
-    }
-
-    pub fn effects(&self) -> &[CosmeticEffect] {
-        &self.effects
     }
 }
 

@@ -4,17 +4,14 @@
 //! - `ChunkCoord` + `LocalOffset` large-world coordinates (`f64` camera-relative)
 //! - `WorldCellStreamer` with predictive cone prefetch & Physics Floor Safety Lock
 
-use core_ids::EntityId;
-use core_math::{Aabb, Vec3, safe_normalize};
+pub use crate::spatial_bvh::{
+    CollisionBvh, CollisionVolume, LAYER_ALL, LAYER_CAMERA_COLLISION, LAYER_DEFAULT, LAYER_HITBOX,
+    LAYER_RAGDOLL, RayHit,
+};
+use core_math::{Vec3, safe_normalize};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-
-pub const LAYER_DEFAULT: u32 = 1 << 0;
-pub const LAYER_CAMERA_COLLISION: u32 = 1 << 1;
-pub const LAYER_HITBOX: u32 = 1 << 2;
-pub const LAYER_RAGDOLL: u32 = 1 << 3;
-pub const LAYER_ALL: u32 = u32::MAX;
 
 /// CPU bilinear heightfield matching `cook_3d::HeightFieldSidecar`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -118,134 +115,6 @@ impl HeightField {
         }
         self.hole_mask[(gz * self.width + gx) as usize]
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CollisionVolume {
-    pub entity: EntityId,
-    pub aabb: Aabb,
-    pub layer_mask: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RayHit {
-    pub entity: EntityId,
-    pub distance: f32,
-    pub point: Vec3,
-    pub normal: Vec3,
-}
-
-/// Deterministic layered AABB collision structure (CPU authority, zero GPU dependency).
-#[derive(Clone, Debug, Default)]
-pub struct CollisionBvh {
-    volumes: Vec<CollisionVolume>,
-}
-
-impl CollisionBvh {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn clear(&mut self) {
-        self.volumes.clear();
-    }
-
-    pub fn insert(&mut self, entity: EntityId, aabb: Aabb, layer_mask: u32) {
-        self.volumes.push(CollisionVolume {
-            entity,
-            aabb,
-            layer_mask,
-        });
-    }
-
-    /// Raycasts against volumes matching `mask`, returning nearest hit within `max_dist`.
-    pub fn raycast(&self, origin: Vec3, dir: Vec3, max_dist: f32, mask: u32) -> Option<RayHit> {
-        let ndir = safe_normalize(&dir);
-        let mut best: Option<RayHit> = None;
-        for vol in &self.volumes {
-            if vol.layer_mask & mask == 0 {
-                continue;
-            }
-            if let Some((t, normal)) = intersect_ray_aabb(origin, ndir, &vol.aabb)
-                && t >= 0.0
-                && t <= max_dist
-                && best.map(|b| t < b.distance).unwrap_or(true)
-            {
-                best = Some(RayHit {
-                    entity: vol.entity,
-                    distance: t,
-                    point: origin + ndir * t,
-                    normal,
-                });
-            }
-        }
-        best
-    }
-
-    pub fn sphere_overlap(&self, center: Vec3, radius: f32, mask: u32) -> Vec<EntityId> {
-        let r_sq = radius * radius;
-        let mut hits: Vec<EntityId> = self
-            .volumes
-            .iter()
-            .filter(|v| {
-                if v.layer_mask & mask == 0 {
-                    return false;
-                }
-                let cx = center.x.clamp(v.aabb.min.x, v.aabb.max.x);
-                let cy = center.y.clamp(v.aabb.min.y, v.aabb.max.y);
-                let cz = center.z.clamp(v.aabb.min.z, v.aabb.max.z);
-                let dx = center.x - cx;
-                let dy = center.y - cy;
-                let dz = center.z - cz;
-                dx * dx + dy * dy + dz * dz <= r_sq
-            })
-            .map(|v| v.entity)
-            .collect();
-        hits.sort();
-        hits.dedup();
-        hits
-    }
-}
-
-fn intersect_ray_aabb(origin: Vec3, dir: Vec3, aabb: &Aabb) -> Option<(f32, Vec3)> {
-    let mut tmin = f32::NEG_INFINITY;
-    let mut tmax = f32::INFINITY;
-    let mut hit_normal = Vec3::new(0.0, 1.0, 0.0);
-
-    for axis in 0..3 {
-        let (o, d, mn, mx) = match axis {
-            0 => (origin.x, dir.x, aabb.min.x, aabb.max.x),
-            1 => (origin.y, dir.y, aabb.min.y, aabb.max.y),
-            _ => (origin.z, dir.z, aabb.min.z, aabb.max.z),
-        };
-        if d.abs() < 1e-6 {
-            if o < mn || o > mx {
-                return None;
-            }
-        } else {
-            let inv = 1.0 / d;
-            let mut t1 = (mn - o) * inv;
-            let mut t2 = (mx - o) * inv;
-            let mut n_sign = -1.0_f32;
-            if t1 > t2 {
-                std::mem::swap(&mut t1, &mut t2);
-                n_sign = 1.0;
-            }
-            if t1 > tmin {
-                tmin = t1;
-                hit_normal = match axis {
-                    0 => Vec3::new(n_sign, 0.0, 0.0),
-                    1 => Vec3::new(0.0, n_sign, 0.0),
-                    _ => Vec3::new(0.0, 0.0, n_sign),
-                };
-            }
-            tmax = tmax.min(t2);
-            if tmin > tmax {
-                return None;
-            }
-        }
-    }
-    (tmax >= 0.0).then_some((tmin.max(0.0), hit_normal))
 }
 
 /// Large-world integer chunk index (`ADR-008`).

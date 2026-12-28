@@ -227,6 +227,138 @@ def build_steps(
                     run_dir / "phase5_verify.json",
                 ),
                 (
+                    "phase7a_verify",
+                    [
+                        str(engine_cli),
+                        "phase7a-verify",
+                        "--out-dir",
+                        str(run_dir / "p7a_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase7a_verify.json",
+                ),
+                (
+                    "phase7b_verify",
+                    [
+                        str(engine_cli),
+                        "phase7b-verify",
+                        "--out-dir",
+                        str(run_dir / "p7b_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase7b_verify.json",
+                ),
+                (
+                    "phase7c_verify",
+                    [
+                        str(engine_cli),
+                        "phase7c-verify",
+                        "--out-dir",
+                        str(run_dir / "p7c_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase7c_verify.json",
+                ),
+                (
+                    "phase7d_verify",
+                    [
+                        str(engine_cli),
+                        "phase7d-verify",
+                        "--out-dir",
+                        str(run_dir / "p7d_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase7d_verify.json",
+                ),
+                (
+                    "phase7e_verify",
+                    [
+                        str(engine_cli),
+                        "phase7e-verify",
+                        "--out-dir",
+                        str(run_dir / "p7e_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase7e_verify.json",
+                ),
+                (
+                    "phase7f_verify",
+                    [
+                        str(engine_cli),
+                        "phase7f-verify",
+                        "--out-dir",
+                        str(run_dir / "p7f_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase7f_verify.json",
+                ),
+                (
+                    "phase8a_verify",
+                    [
+                        str(engine_cli),
+                        "phase8a-verify",
+                        "--out-dir",
+                        str(run_dir / "p8a_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase8a_verify.json",
+                ),
+                (
+                    "phase8b_verify",
+                    [
+                        str(engine_cli),
+                        "phase8b-verify",
+                        "--out-dir",
+                        str(run_dir / "p8b_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase8b_verify.json",
+                ),
+                (
+                    "phase8c_verify",
+                    [
+                        str(engine_cli),
+                        "phase8c-verify",
+                        "--out-dir",
+                        str(run_dir / "p8c_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase8c_verify.json",
+                ),
+                (
+                    "phase9a_verify",
+                    [
+                        str(engine_cli),
+                        "phase9a-verify",
+                        "--out-dir",
+                        str(run_dir / "p9a_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase9a_verify.json",
+                ),
+                (
+                    "phase9b_verify",
+                    [
+                        str(engine_cli),
+                        "phase9b-verify",
+                        "--out-dir",
+                        str(run_dir / "p9b_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase9b_verify.json",
+                ),
+                (
+                    "phase9c_verify",
+                    [
+                        str(engine_cli),
+                        "phase9c-verify",
+                        "--out-dir",
+                        str(run_dir / "p9c_engine"),
+                    ],
+                    ENGINE_ROOT,
+                    run_dir / "phase9c_verify.json",
+                ),
+                (
                     "studio_self_test",
                     [
                         str(engine_cli),

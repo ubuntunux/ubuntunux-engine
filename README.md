@@ -23,7 +23,7 @@
 - **Pure-Rust Hybrid Audio (`ADR-003`):** `kira`/`cpal` 3D 믹서 + 실음원 Foley 레이어 & SuperCollider `.scd` NRT 합성 레이어.
 - **확장성 & 런타임 핫스왑 (`ADR-009`):** 고정 8페이즈 `SimPlugin`/`SimSchedule`, `BehaviorRegistry` 전략 교체, 선언형 `RenderFeature` 노드, 세대 캐시형 `TuningParam<T>`로 `dlopen` 없이도 안전하게 런타임 변경을 지원합니다.
 - **스트리밍 캐시 · 4-Lane 로딩 · 무튀김 LOD (`ADR-010`):** `L3 Disk CAS` ↔ `L2 Epoch 취소/예측 큐` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`, 4-Lane 비동기 로딩(바닥 안전 락), `SSE ±10%` + `STBN` 디더 크로스페이드 + `CDLOD` + `HLOD`/Octahedral Impostor.
-- **진화형 NPC AI (`StoneAge` 범용 코어, 라이프심 로직 제외):** `AgentDna`, `NeuralMemoryGraph`(8대 `AffectDrive` + `LTP`), `SelfMonitor`(원심 복사 피드백), `VolitionEvaluator`(자발적 거절/설명), 5중 융합 유틸리티 + `PlayPattern`, `NpcMind` + `StoryletDirector` + 무대사 `Somatic` 계층. (`wardrobe` 등 게임 특화 요소는 Phase 9-A에서 제거/범용화)
+- **진화형 NPC AI (`StoneAge` 범용 코어, 라이프심 로직 제외):** `AgentDna`, `NeuralMemoryGraph`(8대 `AffectDrive` + `LTP`), `SelfMonitor`(원심 복사 피드백), `VolitionEvaluator`(자발적 거절/설명), 5중 융합 유틸리티 + `PlayPattern`, `NpcMind` + `StoryletDirector` + 무대사 `Somatic` 계층. (`wardrobe` 잔재는 Phase 9-A에서 제거 완료)
 - **AI 자가 플레이 · 감각/재미 · 시간 여행 디버깅 (`ADR-011`):** Black-Box `FlightRecorder` + `replay-debug` 1틱 Diff, `TemporalFilmstrip`(`3×4` 시트 PNG + 2D `EntityId` BBox JSON), `ImpactSync`/`LocomotionFeel`(`foot_skate`), `PersonaPlaytestBot` & `FunProxyReport`(Action Entropy, Tension Wave, 불합리함 검출).
 - **에셋 레이어 오버레이 (`ADR-012`):** `asset_layer.json` 기반 무복사 `[game, engine]` 오버레이 마운트, `allowed_overrides` 허용 목록 검증, 배포 시점 `PakBuilder::build_from_vfs` 병합, `blender_addon_v2/asset_layer.py` 소유 레이어 내부 익스포트 격리.
 - **폐루프 프로시저럴 오디오 (`ADR-013`):** `supercollider-mcp`(Stage 0 오디션) → SuperCollider NRT(`SC_OUT_WAV`/`SC_PARAMS_JSON`) → Python 음향 감사(`dsp_core.py`) → `.scd` 근본 수정 → 레벨 보존형 `polish_audio` → Rust `cook-audio`(믹싱/LUFS/OGG/`.bank`) → 사후 코덱 감사(`audit_audio.py`).
@@ -34,7 +34,7 @@
 - [아키텍처 설계서 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 이중 닫힌 루프, 6대 핵심 불변식, **ADR-001~014**, 엔진 9-크레이트(+ `game_next`) 토폴로지, `Hybrid G-Buffer Deferred + Indirect + Bindless` 렌더링 표준, 범용 프레임워크 분리 규약(`ADR-014`)
 - [상세 구현 계획서 (`docs/IMPLEMENTATION_PLAN.md`)](docs/IMPLEMENTATION_PLAN.md) — Core MVP 5대 축, Phase 0~6 기반 감사표, **Phase 7~10 프로덕션 런타임 · 범용 프레임워크 세부 구현 계획 (게임 제작 돌입 게이트)**
 
-## 현재 워크스페이스 구조 (Phase 0~6 코어·파이프라인 기반 완료 → Phase 7~10 프로덕션 런타임 & 범용 프레임워크 로드맵 수립)
+## 현재 워크스페이스 구조 (Phase 0~10 전 단계 완료 — 게임 제작 돌입 게이트 통과 ✅)
 
 ```text
 ubuntunux-engine/
@@ -53,11 +53,11 @@ ubuntunux-engine/
 │   └── verify_engine.py        # 엔진 단독 검증 러너 (`run_test.sh` 진입점)
 ├── run_test.sh                 # 로컬 tmp/ 보관 + 자동 정리 통합 검증 진입점
 └── crates/                     # 엔진 전용 6-크레이트 (`core_*`, `engine_pipeline`, `forge_cli`는 서브모듈에서 path 참조)
-    ├── sim_world/              # Layer 1: Hybrid SimWorld, 8페이즈 SimPlugin/SimSchedule, BehaviorRegistry, TypedResources, RelationTable, CosmeticWorld, rayon parallel_gather_apply, FlightRecorder, ReplayBundle Diff
-    ├── sim_kits/               # Layer 1: spatial(.hfield/BVH/Chunk), physics(rapier3d 0.36), navigation(A*/FlowField/Boids), motor(6-DoF/SpringArm), agent_ai(6종), scenario_coop, playtest_eval(4종 봇/ImpactSync/LocomotionFeel), ui_core(SlotMap 2-Pass/ClipMask/9-Slice/포커스)
-    ├── engine_render/          # Layer 2: Vulkan 1.3 DynamicRendering/Sync2/Dedicated Transfer Queue 프로브, L1VramPool(gpu-allocator), RenderGraph(11 Feature), Zero-Pop LOD/STBN/CDLOD, 65-bone Skinning/MasterPose/Sockets, 2D SpriteBatch, font(swash 한글 TTF), LookDev Compute PostFX, SSIM, 3×4 Filmstrip/AOV
-    ├── engine_runtime/         # Layer 2: VFS(LocalFs, UBPK Pak, L3 CAS, TLS 1.3 CDN, 4-Lane), AutoCookWatcher, HotReloadBridge, LiveLinkServer, StudioServer(RFC 6455 WS), platform(2-Frame Ring/TransferQueueCoordinator), audio(vorbis_rs 3D 공간 오디오), net(UDP 루프백/롤백/보안 업로드), watchdog, runner
-    ├── engine_cli/             # Layer 3: dump-schemas, headless-sim, inspect-fixtures, asset-db, asset-layers, cook-tex, cook-audio, cook-shd, mcp-asset(8도구), atlas, capture-filmstrip, check-shaders, offscreen-shot, sim-balance, npc-soak, replay-debug, phase3-bench, ingest-raw, livelink-test, phase5-verify, studio
+    ├── sim_world/              # Layer 1: Hybrid SimWorld, 8페이즈 SimPlugin/SimSchedule, BehaviorRegistry, TypedResources, RelationTable, `.fx` CosmeticWorld(파티클/리본 트레일), rayon parallel_gather_apply, FlightRecorder, ReplayBundle Diff
+    ├── sim_kits/               # Layer 1: anim(샘플러/블렌드/마스크/루트모션/리타게팅/2-Bone IK/Notify/소켓), action_timeline/input_buffer/stat_modifier, camera_rig(락온/셰이크), nav_agent(코너스무딩/회피/끼임복구), tactical_ai(AiProfile 곡선), spawn_director, spatial(.hfield/Chunk), spatial_bvh(8-bin SAH), motor(6-DoF/SpringArm), motor_kinematic(경사/계단/벽슬라이드/분리), hit_query(3D 캡슐 스윕), physics(rapier3d 0.36/복합 셰이프/관절 제한 래그돌), navigation(A*/FlowField/Boids), agent_ai(6종), scenario_coop(`.scenario` v2 `ScenarioPlayer`/Catmull-Rom/하드컷/`ControlMode` 인계), playtest_eval(4종 봇/ImpactSync/LocomotionFeel), ui_core(SlotMap 2-Pass/ClipMask/9-Slice/포커스/호버·클릭), l10n(EN/KR 폴백/CJK 줄바꿈)
+    ├── engine_render/          # Layer 2: Vulkan 1.3 실행형 RenderGraph(이중 해상도/L1VramPool 실앨리어싱), Dedicated Transfer Queue, Live AOV Inspector, GeometryArena + Hi-Z Indirect + 전역 Set 0 Bindless + 4-MRT G-Buffer, Deferred Decals, Dynamic IBL, GTAO/SSR/SSGI & 128+ Light Deferred, Bruneton Atmosphere/3D Froxel Fog/FFT Ocean·Water/Stylized FX, GPU Compute 파티클·리본 트레일(`ParticlesFxPass`), TAAU+RCAS(`RenderUpscaler`)·MotionBlur·BokehDoF·Bloom·GodRays·AutoExposure·AgX/ACES+LUT32·Outline·16-Bit Retro, 네이티브 `1.0x` GPU 오버레이(UI/`swash`/Sprite2D/`DebugWire`), glTF 스킨/공유·내장 애니 디코더(`assets_skinned.rs`), Zero-Pop LOD/STBN/CDLOD, 65-bone Skinning/Sockets, 2D SpriteBatch, swash 한글 TTF, SSIM, 3×4 Filmstrip
+    ├── engine_runtime/         # Layer 2: VFS(LocalFs, UBPK Pak, L3 CAS, TLS 1.3 CDN, 4-Lane), `SceneRuntimeLoader`(.scene/.hfield/.model/.matinst), AutoCookWatcher, HotReloadBridge, LiveLinkServer, StudioServer(RFC 6455 WS), platform(2-Frame Ring/TransferQueueCoordinator), audio(vorbis_rs 3D 공간 오디오 + `cpal` 출력 스트림/보이스 스틸링/BGM 크로스페이드/SimAudioRouter), input_devices(`gilrs` 게임패드/Raw 마우스 델타/리바인딩), persistence(버전 관대형 원자적 Save/Options + BLAKE3), console_overlay(`EngineCommand`/`EngineQuery` 콘솔), net(UDP 루프백/롤백/보안 업로드), watchdog, runner(`DeterministicLockstep` / `PipelinedTwoFrameRing`)
+    ├── engine_cli/             # Layer 3: dump-schemas, headless-sim, inspect-fixtures, asset-db, asset-layers, cook-tex, cook-audio, cook-shd, mcp-asset(8도구), atlas, capture-filmstrip, check-shaders, offscreen-shot, sim-balance, npc-soak, replay-debug, phase3-bench, ingest-raw, livelink-test, phase5-verify, phase7a-verify, phase7b-verify, phase7c-verify, phase7d-verify, phase7e-verify, phase7f-verify, phase8a-verify, phase8b-verify, phase8c-verify, phase9a-verify, phase9b-verify, phase9c-verify, studio
     └── game_next/              # Layer 3: "Hearth & Ruin Frontier" 차기작 범용성 버티컬 슬라이스 (domain/balance/app/verify-e2e)
 ```
 

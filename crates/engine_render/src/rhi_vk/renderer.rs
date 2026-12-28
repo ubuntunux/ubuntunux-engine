@@ -1,12 +1,19 @@
+use crate::passes::{AovInspectConfig, AovTargetInfo};
 use crate::procedural::{build_procedural_box_mesh, build_solid_rgba_texture};
+use crate::render_graph::DualResolutionConfig;
+use crate::rg_executor::RgFrameExecutionStats;
 use crate::rhi::{
     CpuMeshData, CpuTextureData, MaterialParams, RenderError, RendererConfig, ShaderBinaryPair,
 };
+use crate::rhi_vk::allocator::{DEFAULT_UPLOAD_BUDGET_BYTES, L1VramPool};
+use crate::rhi_vk::aov_pass::AovInspectorPipeline;
 use crate::rhi_vk::context::VkContext;
 use crate::rhi_vk::pipeline::StaticPbrPipeline;
 use crate::rhi_vk::profiler::VkGpuProfiler;
 use crate::rhi_vk::resources::{GpuBuffer, GpuImage, GpuMesh, OffscreenTargets};
+use crate::rhi_vk::rg_backend::VkRenderGraphRuntime;
 use crate::rhi_vk::swapchain::VkSwapchain;
+use crate::rhi_vk::transfer::TransferBenchResult;
 use ash::vk;
 use core_ids::AssetGuid;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
@@ -21,12 +28,19 @@ pub(crate) struct RegisteredMaterial {
 }
 
 /// Vulkan 1.3 renderer supporting both swapchain-less headless offscreen capture
-/// and windowed swapchain presentation (`DynamicRendering` + `Synchronization2`).
+/// and windowed swapchain presentation through a single executable `RenderGraph`
+/// (`DynamicRendering` + `Synchronization2` + dual-resolution + live AOV inspector).
 pub struct VkRenderer {
     pub(crate) ctx: VkContext,
+    pub(crate) vram_pool: L1VramPool,
     pub(crate) profiler: VkGpuProfiler,
     pub(crate) pipeline: StaticPbrPipeline,
     pub(crate) postfx: Option<crate::rhi_vk::postfx::LookDevPostFxPipeline>,
+    pub(crate) aov_pass: Option<AovInspectorPipeline>,
+    pub(crate) aov_config: AovInspectConfig,
+    pub(crate) rg_runtime: VkRenderGraphRuntime,
+    pub(crate) dual_res: DualResolutionConfig,
+    pub(crate) last_rg_stats: RgFrameExecutionStats,
     pub(crate) camera_ubo: GpuBuffer,
     pub(crate) offscreen: OffscreenTargets,
     pub(crate) swapchain: Option<VkSwapchain>,
@@ -90,6 +104,7 @@ impl VkRenderer {
         swapchain: Option<VkSwapchain>,
         pipeline_color_format: vk::Format,
     ) -> Result<Self, RenderError> {
+        let vram_pool = L1VramPool::new(&ctx, DEFAULT_UPLOAD_BUDGET_BYTES)?;
         let profiler = VkGpuProfiler::new(
             &ctx.device,
             ctx.timestamp_period_ns,
@@ -109,6 +124,11 @@ impl VkRenderer {
             vk::BufferUsageFlags::UNIFORM_BUFFER,
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         )?;
+        let (disp_w, disp_h) = if let Some(sc) = swapchain.as_ref() {
+            (sc.extent.width.max(1), sc.extent.height.max(1))
+        } else {
+            (config.width.max(1), config.height.max(1))
+        };
         let offscreen = OffscreenTargets::create(&ctx, config.width.max(1), config.height.max(1))?;
         let fallback_mesh =
             GpuMesh::upload(&ctx, &build_procedural_box_mesh([0.5, 0.5, 0.5], 0.5))?;
@@ -122,9 +142,15 @@ impl VkRenderer {
 
         Ok(Self {
             ctx,
+            vram_pool,
             profiler,
             pipeline,
             postfx: None,
+            aov_pass: None,
+            aov_config: AovInspectConfig::default(),
+            rg_runtime: VkRenderGraphRuntime::default(),
+            dual_res: DualResolutionConfig::new(disp_w, disp_h, 1.0),
+            last_rg_stats: RgFrameExecutionStats::default(),
             camera_ubo,
             offscreen,
             swapchain,
@@ -146,6 +172,117 @@ impl VkRenderer {
 
     pub fn validation_counts(&self) -> (u32, u32) {
         self.ctx.validation_counts()
+    }
+
+    pub fn dual_resolution(&self) -> DualResolutionConfig {
+        self.dual_res
+    }
+
+    pub fn last_render_graph_stats(&self) -> &RgFrameExecutionStats {
+        &self.last_rg_stats
+    }
+
+    /// Sets internal 3D render scale (`0.5..=1.0`) and updates the negative mip-LOD bias sampler.
+    pub fn set_render_scale(&mut self, render_scale: f32) -> Result<(), RenderError> {
+        let (dw, dh) = self.dual_res.display_extent();
+        self.dual_res = DualResolutionConfig::new(dw, dh, render_scale);
+        let bias = self.dual_res.mip_lod_bias();
+        self.ctx.wait_idle();
+        if self.pipeline.set_mip_lod_bias(&self.ctx.device, bias)? {
+            self.rebind_all_material_sets()?;
+        }
+        Ok(())
+    }
+
+    /// Resizes offscreen display targets while preserving the current `render_scale`.
+    pub fn resize_offscreen(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
+        let w = width.max(1);
+        let h = height.max(1);
+        self.ctx.wait_idle();
+        self.offscreen.destroy(&self.ctx.device);
+        self.offscreen = OffscreenTargets::create(&self.ctx, w, h)?;
+        self.dual_res = DualResolutionConfig::new(w, h, self.dual_res.render_scale);
+        if let Some(aov) = self.aov_pass.as_mut() {
+            aov.resize_output(&self.ctx, w, h)?;
+        }
+        Ok(())
+    }
+
+    /// Attaches the live RenderGraph AOV Inspector compute pipeline (`aov_inspector.comp`).
+    pub fn attach_aov_inspector(
+        &mut self,
+        comp_spirv: &[u32],
+        entry: &str,
+    ) -> Result<(), RenderError> {
+        let (dw, dh) = self.dual_res.display_extent();
+        let new_aov = AovInspectorPipeline::create(&self.ctx, dw, dh, comp_spirv, entry)?;
+        self.ctx.wait_idle();
+        if let Some(mut old) = self.aov_pass.replace(new_aov) {
+            old.destroy(&self.ctx.device);
+        }
+        Ok(())
+    }
+
+    pub fn register_aov_demo_targets(&mut self) -> Result<(), RenderError> {
+        let Some(aov) = self.aov_pass.as_mut() else {
+            return Err(RenderError::Vulkan("AOV inspector not attached".to_owned()));
+        };
+        aov.register_demo_targets(&self.ctx)
+    }
+
+    pub fn set_aov_inspect_config(&mut self, cfg: AovInspectConfig) {
+        self.aov_config = cfg;
+    }
+
+    pub fn list_aov_targets(&self) -> Vec<AovTargetInfo> {
+        let (iw, ih) = self.dual_res.internal_extent();
+        if let Some(aov) = self.aov_pass.as_ref() {
+            aov.list_targets(iw, ih)
+        } else {
+            vec![AovTargetInfo {
+                name: "internal_color".to_owned(),
+                view_type: crate::passes::AovViewType::Texture2D,
+                width: iw,
+                height: ih,
+                depth_or_layers: 1,
+                mip_levels: 1,
+            }]
+        }
+    }
+
+    pub fn benchmark_async_transfer(
+        &self,
+        payload_bytes: usize,
+    ) -> Result<TransferBenchResult, RenderError> {
+        self.ctx.benchmark_async_transfer(payload_bytes)
+    }
+
+    fn rebind_all_material_sets(&mut self) -> Result<(), RenderError> {
+        self.fallback_set = self.pipeline.allocate_and_write_set(
+            &self.ctx.device,
+            self.camera_ubo.buffer,
+            self.fallback_texture.view,
+        )?;
+        let mat_entries: Vec<(AssetGuid, Option<AssetGuid>)> = self
+            .materials
+            .iter()
+            .map(|(k, m)| (*k, m.texture))
+            .collect();
+        for (key, tex_opt) in mat_entries {
+            let view = tex_opt
+                .and_then(|t| self.textures.get(&t))
+                .map(|img| img.view)
+                .unwrap_or(self.fallback_texture.view);
+            let new_set = self.pipeline.allocate_and_write_set(
+                &self.ctx.device,
+                self.camera_ubo.buffer,
+                view,
+            )?;
+            if let Some(mat) = self.materials.get_mut(&key) {
+                mat.descriptor_set = new_set;
+            }
+        }
+        Ok(())
     }
 
     pub fn register_mesh(
@@ -210,13 +347,14 @@ impl VkRenderer {
 
     /// Hot-reloads SPIR-V shader binaries, rebuilding the graphics pipeline and material sets.
     pub fn reload_shaders(&mut self, shaders: &ShaderBinaryPair) -> Result<(), RenderError> {
-        let new_pipeline = StaticPbrPipeline::create(
+        let mut new_pipeline = StaticPbrPipeline::create(
             &self.ctx.device,
             shaders,
             self.color_format,
             vk::Format::D32_SFLOAT,
             MAX_MATERIAL_SETS,
         )?;
+        let _ = new_pipeline.set_mip_lod_bias(&self.ctx.device, self.dual_res.mip_lod_bias())?;
         self.ctx.wait_idle();
         let new_fallback_set = new_pipeline.allocate_and_write_set(
             &self.ctx.device,
@@ -277,7 +415,13 @@ impl VkRenderer {
         let Some(sc) = self.swapchain.as_mut() else {
             return Err(RenderError::NoSwapchain);
         };
-        sc.recreate(&self.ctx, width, height)
+        sc.recreate(&self.ctx, width, height)?;
+        let (w, h) = (sc.extent.width.max(1), sc.extent.height.max(1));
+        self.dual_res = DualResolutionConfig::new(w, h, self.dual_res.render_scale);
+        if let Some(aov) = self.aov_pass.as_mut() {
+            aov.resize_output(&self.ctx, w, h)?;
+        }
+        Ok(())
     }
 
     /// Idempotent GPU teardown executed strictly in reverse creation order.
@@ -288,6 +432,14 @@ impl VkRenderer {
         self.shut_down = true;
         self.ctx.wait_idle();
 
+        self.rg_runtime
+            .destroy(&self.ctx.device, &mut self.vram_pool);
+        if let Some(mut aov) = self.aov_pass.take() {
+            aov.destroy(&self.ctx.device);
+        }
+        if let Some(mut pf) = self.postfx.take() {
+            pf.destroy(&self.ctx.device);
+        }
         for mut mesh in std::mem::take(&mut self.meshes).into_values() {
             mesh.destroy(&self.ctx.device);
         }
@@ -299,14 +451,12 @@ impl VkRenderer {
         self.fallback_texture.destroy(&self.ctx.device);
         self.offscreen.destroy(&self.ctx.device);
         self.camera_ubo.destroy(&self.ctx.device);
-        if let Some(mut pf) = self.postfx.take() {
-            pf.destroy(&self.ctx.device);
-        }
         self.pipeline.destroy(&self.ctx.device);
         self.profiler.destroy(&self.ctx.device);
         if let Some(mut sc) = self.swapchain.take() {
             sc.destroy(&self.ctx);
         }
+        self.vram_pool.shutdown(&self.ctx.device);
         self.ctx.destroy();
     }
 }

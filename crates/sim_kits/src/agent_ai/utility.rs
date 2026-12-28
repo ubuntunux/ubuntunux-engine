@@ -100,27 +100,3 @@ impl PlayPatternTracker {
             .map(|(k, v)| (k.as_str(), *v as f32 / self.total_observations as f32))
     }
 }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum WardrobeDecision {
-    EquipNow,
-    KeepInInventory,
-}
-
-/// Context/sentiment/warmth-aware personal wardrobe & gift evaluation AI.
-pub fn evaluate_wardrobe_gift(
-    warmth_rating: f32,
-    cold_weather_severity: f32,
-    bond_with_giver: f32,
-    sentimental_value: f32,
-) -> WardrobeDecision {
-    let score = warmth_rating * (0.25 + cold_weather_severity * 0.75)
-        + bond_with_giver * 0.35
-        + sentimental_value * 0.25;
-    if score >= 0.65 {
-        WardrobeDecision::EquipNow
-    } else {
-        WardrobeDecision::KeepInInventory
-    }
-}

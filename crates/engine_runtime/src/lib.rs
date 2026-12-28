@@ -4,13 +4,19 @@
 //! Strictly `unsafe_code = "forbid"`.
 
 mod audio;
+mod audio_device;
 mod bridge;
 mod clock;
+mod console_overlay;
+mod input_devices;
 mod live_link;
 mod net;
+mod persistence;
 mod platform;
 mod runner;
+mod runner_pipelined;
 mod runner_types;
+mod scene_loader;
 mod shutdown;
 mod studio;
 mod studio_ws;
@@ -22,18 +28,39 @@ pub use audio::{
     AudioBus, AudioBusVolumes, AudioRuntimeError, DecodedAudioClip, MixTelemetry,
     SpatialAudioEngine3D, SpatialAudioInstance, decode_ogg_bytes, load_bank_from_vfs,
 };
+pub use audio_device::{
+    AudioBackendMode, AudioCommand, AudioDeviceStatus, AudioMixerState, AudioRouteEntry,
+    AudioTransientRecord, BgmCrossfadeController, CpalAudioOutput, SimAudioEvent, SimAudioRouter,
+};
 pub use bridge::HotReloadBridge;
 pub use clock::{FixedTimestepClock, monotonic_now};
+pub use console_overlay::{ConsoleExecReport, ConsoleLine, ConsoleLineLevel, DebugConsoleOverlay};
+pub use input_devices::{
+    ActionRebindTable, GamepadPoller, InputAction, InputAggregator, MouseButtonKind,
+    RawMouseAccumulator,
+};
 pub use live_link::{LiveLinkAck, LiveLinkMessage, LiveLinkServer};
 pub use net::{
     NetError, NetInputPacket, RollbackNetAdapter, UdpLoopbackPeer, verify_secure_upload,
+};
+pub use persistence::{
+    GenericSaveState, OptionsUpscalerMode, PersistenceError, PersistenceStore, SaveDifficulty,
+    SaveEnvelope, SaveLoadResult, SaveWriteReport, UserOptionsConfig, compute_payload_blake3,
+    parse_options_tolerant, parse_save_tolerant,
 };
 pub use platform::{
     CursorGrabController, GamepadAction, GamepadRebindMap, SwapchainRecoveryState,
     TransferQueueCoordinator, TwoFrameRenderRing,
 };
 pub use runner::run_engine_loop;
-pub use runner_types::{InputEvent, LoopConfig, RuntimeApp, RuntimeError, RuntimeKey};
+pub use runner_pipelined::{PipelinedRingReport, run_pipelined_two_frame_ring};
+pub use runner_types::{
+    ExecutionThreadingMode, InputEvent, LoopConfig, RuntimeApp, RuntimeError, RuntimeKey,
+};
+pub use scene_loader::{
+    HeightFieldDto, LoadedSceneActor, LoadedSceneRuntime, MatInstDto, ModelColliderDto,
+    ModelFileDto, ModelSocketDto, SceneActorDto, SceneFileDto, SceneLightDto, SceneRuntimeLoader,
+};
 pub use shutdown::{LifecyclePhase, RunMode, RunSummary, ShutdownController, ShutdownReason};
 pub use studio::{
     StudioCurve, StudioCurvePoint, StudioPreset, StudioServer, StudioStateSnapshot, StudioWsMessage,

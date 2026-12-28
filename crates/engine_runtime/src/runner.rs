@@ -1,5 +1,8 @@
 use crate::clock::{FixedTimestepClock, monotonic_now};
-use crate::runner_types::{InputEvent, LoopConfig, RuntimeApp, RuntimeError, RuntimeKey};
+use crate::runner_pipelined::run_pipelined_two_frame_ring;
+use crate::runner_types::{
+    ExecutionThreadingMode, InputEvent, LoopConfig, RuntimeApp, RuntimeError, RuntimeKey,
+};
 use crate::shutdown::{LifecyclePhase, RunMode, RunSummary, ShutdownController, ShutdownReason};
 use engine_render::{RenderError, ShaderBinaryPair, VkRenderer};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
@@ -49,6 +52,47 @@ pub fn run_engine_loop(
         shutdown.install_os_signal_handler();
     }
     match config.mode {
+        RunMode::Headless
+            if config.threading_mode == ExecutionThreadingMode::PipelinedTwoFrameRing =>
+        {
+            let max_frames = config.max_frames.unwrap_or(60);
+            let aspect =
+                (config.renderer.width.max(1) as f32) / (config.renderer.height.max(1) as f32);
+            let dt = config.fixed_dt_sec as f32;
+            let start = monotonic_now();
+            let rep = run_pipelined_two_frame_ring(
+                &config,
+                shaders,
+                max_frames,
+                |_| Ok(()),
+                |_, _, _| {
+                    app.on_fixed_tick(dt, aspect, &shutdown);
+                    app.extract_frame(1.0)
+                },
+            )?;
+            let summary = build_summary(
+                RunMode::Headless,
+                rep.device_name,
+                shutdown
+                    .reason()
+                    .unwrap_or(ShutdownReason::MaxFramesReached),
+                rep.frames_rendered,
+                rep.ticks_simulated,
+                start.elapsed().as_secs_f64(),
+                rep.total_gpu_ms,
+                rep.vvl_errors,
+                rep.vvl_warnings,
+                vec![
+                    LifecyclePhase::Initializing,
+                    LifecyclePhase::Running,
+                    LifecyclePhase::Draining,
+                    LifecyclePhase::ShuttingDown,
+                    LifecyclePhase::Terminated,
+                ],
+            );
+            app.on_shutdown(&summary);
+            Ok(summary)
+        }
         RunMode::Headless => run_headless_loop(config, shaders, shutdown, app),
         RunMode::Windowed => run_windowed_loop(config, shaders, shutdown, app),
     }
@@ -343,6 +387,30 @@ impl ApplicationHandler for WindowedHost<'_> {
                         .on_input(InputEvent::Key { key, pressed }, &self.shutdown);
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.app.on_input(
+                    InputEvent::CursorMoved {
+                        x: position.x as f32,
+                        y: position.y as f32,
+                    },
+                    &self.shutdown,
+                );
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let code = match button {
+                    winit::event::MouseButton::Left => 0,
+                    winit::event::MouseButton::Right => 1,
+                    winit::event::MouseButton::Middle => 2,
+                    _ => return,
+                };
+                self.app.on_input(
+                    InputEvent::MouseButton {
+                        button: code,
+                        pressed: state == ElementState::Pressed,
+                    },
+                    &self.shutdown,
+                );
+            }
             WindowEvent::Resized(new_size) => {
                 if new_size.width == 0 || new_size.height == 0 {
                     return;
@@ -409,6 +477,23 @@ impl ApplicationHandler for WindowedHost<'_> {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            self.app.on_input(
+                InputEvent::MouseDelta {
+                    dx: dx as f32,
+                    dy: dy as f32,
+                },
+                &self.shutdown,
+            );
         }
     }
 

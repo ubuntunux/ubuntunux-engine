@@ -321,139 +321,152 @@ flowchart LR
 
 *(전체 도메인별 원본↔신규 매핑은 [`ARCHITECTURE.md` §8.6](ARCHITECTURE.md) 참조)*
 
-#### Phase 7-A: `RenderGraph` 실제 GPU 실행기 · 이중 해상도(`Render` ↔ `Display`) · `L1VramPool` 앨리어싱 · Dedicated Transfer Queue · Live AOV Inspector
+#### Phase 7-A: `RenderGraph` 실제 GPU 실행기 · 이중 해상도(`Render` ↔ `Display`) · `L1VramPool` 앨리어싱 · Dedicated Transfer Queue · Live AOV Inspector *(완료)*
 - **목표:** 문자열 선언형 `RenderGraph`를 실제 Vulkan 1.3 커맨드 실행기로 전환하고, 업스케일러 대응 이중 해상도 규약·오프스크린/스왑체인 단일 경로·전 타겟 실시간 AOV 인스펙터를 개통합니다.
-- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/{render_graph.rs, rg_executor.rs}`, `engine_render/src/rhi_vk/{context.rs, allocator.rs, draw.rs}`, `engine_render/src/passes/aov_inspector.rs`
+- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/{render_graph.rs, render_graph_types.rs, rg_executor.rs}`, `engine_render/src/rhi_vk/{context.rs, transfer.rs, allocator.rs, aov_images.rs, aov_pass.rs, rg_helpers.rs, rg_backend.rs, draw.rs, renderer.rs}`, `engine_render/src/passes/aov_inspector.rs`, `ubuntunux_asset_manager/shaders/glsl/postfx/aov_inspector.comp`
 - **구현 항목:**
-  1. `RenderFeature::record_gpu` 훅 및 패스별 GPU 컨텍스트 정의, `RgBarrier` → `vkCmdPipelineBarrier2`(`ImageMemoryBarrier2`/`BufferMemoryBarrier2`) 변환.
-  2. `L1VramPool` 기반 비중첩 수명 Transient RT/버퍼 메모리 앨리어싱 실할당.
-  3. **이중 해상도(`InternalRenderExtent` `0.5x~1.0x` + Negative Mip Bias ↔ `DisplayOutputExtent` `1.0x` 네이티브)** 리소스 스케일 규약 및 `render_offscreen`/`render_to_window` 단일 `RenderGraph` 실행 통합.
-  4. `VkContext`에서 Dedicated Transfer `VkQueue` 및 `VkTimelineSemaphore` 실생성·동기화 연결.
-  5. `render_debug_target_overlay` 승격: `2D`/`2DArray`/`3D`(Froxel)/`Cube`(IBL) 전 RenderTarget 실시간 열람 `Live RenderGraph AOV Inspector`.
-- **검증 & 테스트 게이트:** 오프스크린·윈도우 동일 `RenderGraph` 실행, `0.67x` 내부/네이티브 출력 분리 리사이즈, Transient 앨리어싱 VRAM 절감량 `> 0`, Transfer 스톨 `0.0 ms`, `fmt`/`clippy -D warnings`/`test` 및 VVL `0/0`.
+  1. `RenderFeature::record_gpu` 훅 및 `RgGpuCommandSink` 실행기(`rg_executor.rs`), `RgUsage`→`vkCmdPipelineBarrier2`(`cmd_image_barrier2_ex`/`cmd_buffer_barrier2`) 변환.
+  2. `L1VramPool::allocate_aliased_images`(`VK_IMAGE_CREATE_ALIAS_BIT`) 기반 비중첩 수명 Transient RT 메모리 앨리어싱 실할당.
+  3. **이중 해상도(`DualResolutionConfig`: `InternalRenderExtent` `0.5x~1.0x` + Negative Mip Bias `log2(scale)` ↔ `DisplayOutputExtent` `1.0x` 네이티브)** 리소스 스케일 규약 및 `render_offscreen`/`render_to_window` 단일 `RenderGraph` 실행 통합.
+  4. `VkContext` Dedicated Transfer `VkQueue` 및 `VkTimelineSemaphore`(`vkQueueSubmit2`) 실생성·동기화 연결(`benchmark_async_transfer`).
+  5. `Live RenderGraph AOV Inspector`(`aov_inspector.comp`, `48B` push constant): `2D`/`2DArray`/`3D`(Froxel)/`Cube`(IBL) 전 RenderTarget 실시간 열람.
+- **완료 검증 결과 (Exit Gate 통과):**
+  - **정적 검증:** `ubuntunux_asset_manager`, `ubuntunux-engine`, `GoldenHammer` 3개 저장소 `fmt`/`clippy -D warnings`/`test` 경고·실패 **0건**, 전체 `.rs` 파일 **`≤ 600 LOC`** (`allocator.rs 599`, `rg_backend.rs 494`, `aov_pass.rs 472`)
+  - **통합 러너 (`./run_test.sh --profile full --build`):** **`26/26` PASS (`30.96 s`)** (`engine_phase7a_verify` `1,014.8 ms`, `gh_lookdev_shot` `0.049 ms` / `SSIM 1.0000`, `game_next_verify_e2e`, `verify_cross_lang` PASS)
+  - **실측 텔레메트리 (RTX 4080 SUPER, VVL `0/0`):**
+    - Dedicated Transfer Queue (`family 1`): `262,144 B` 업로드 **`0.147 ms`**, **`graphics_stall_ms: 0.0`**, `timeline_value: 1`
+    - Dual-Res `0.67x` (`429×241 → 640×360`, `mip_lod_bias: -0.5778`): 4패스 **`0.048 ms` GPU**, **`transient_saved_bytes: 442,368 B`** (`1,769,472 → 1,327,104 B`, **25.0% 실절감**)
+    - 분리 리사이즈 `800×450 @ 0.67x` (`536×302`) vs 네이티브 `1.0x`: **`SSIM = 0.9909`**
+    - Live AOV 4종(`internal_color` 2D, `aov_demo_2d_array` 2×2 타일, `aov_demo_3d_froxel` 3×3 타일, `aov_demo_cube_ibl` Equirectangular) PNG 시각 확인 완료 (`arr_vs_3d SSIM = 0.8529`, `3d_vs_cube SSIM = 0.7907`, **VVL `0/0`**)
 
-#### Phase 7-B: 통합 지오메트리 아레나 · `Hi-Z` GPU-Driven Indirect Draw · 전역 `Bindless` · 4-MRT `G-Buffer` & 데이터 드리븐 Slang 서피스 아키타입 스위트
+#### Phase 7-B: 통합 지오메트리 아레나 · `Hi-Z` GPU-Driven Indirect Draw · 전역 `Bindless` · 4-MRT `G-Buffer` & 데이터 드리븐 Slang 서피스 아키타입 스위트 *(완료)*
 - **목표:** `StoneAge/src/render_pass/*`의 모든 불투명 서피스 도메인을 Rust 보일러플레이트 0줄·128B PushConstant 한계 돌파(`MaterialData` SSBO) 구조로 이식·고도화합니다.
-- **원본 참조:** `depth_prepass.rs`, `generate_min_z.comp`, `render_object.glsl`, `Standard.glsl`, `TriplanarBasic.glsl`, `render_landscape.glsl`, `VegetationShader.glsl`, `render_grass.glsl`, `render_character_face.glsl`, `render_cave_wall_mural.rs`
-- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/rhi_vk/{bindless.rs, indirect.rs, gbuffer.rs}`, `engine_render/src/passes/dynamic_surface.rs`, `ubuntunux_asset_manager/shaders/slang/{common/bindless.slang, passes/{gbuffer_standard, gbuffer_skinned, gbuffer_triplanar, gbuffer_landscape_cdlod, gbuffer_foliage_wind, gbuffer_character_face}.slang}`, `ubuntunux_asset_manager/shaders/glsl/culling/{generate_min_z, hiz_cull}.comp`
+- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/rhi_vk/{arena.rs, bindless.rs, indirect.rs, gbuffer_targets.rs, gbuffer.rs}`, `engine_render/src/passes/dynamic_surface.rs`, `engine_cli/src/phase7b_cmd.rs`, `ubuntunux_asset_manager/shaders/slang/{common/bindless.slang, passes/{gbuffer_standard, gbuffer_skinned, gbuffer_triplanar, gbuffer_landscape_cdlod, gbuffer_foliage_wind, gbuffer_character_face}.slang}`, `ubuntunux_asset_manager/shaders/glsl/culling/{generate_min_z, hiz_cull}.comp`
 - **구현 항목:**
-  1. 통합/아레나 VB·IB + `InstanceData` SSBO + **임의 크기 `MaterialData` SSBO** + Current/Previous Bone Palette SSBO.
+  1. 통합 `GeometryArena` VB·IB + `InstanceDataGpu`(176B) SSBO + **`MaterialDataGpu`(128B) SSBO** + Current/Previous Bone Palette SSBO.
   2. Reversed-Z `Hi-Z` 피라미드(`generate_min_z.comp`) 및 `hiz_cull.comp` 프러스텀/오클루전 컬링 → `vkCmdDrawIndexedIndirectCount`(미지원 시 `vkCmdDrawIndexedIndirect` 폴백).
-  3. 전역 `Set 0` Bindless `Sampler2D[]` 테이블(+ Mip Bias 샘플러) 및 `.reflect.json` 자동 바인딩 레이아웃(머티리얼당 개별 `DescriptorSet` 및 `impl_push_constant_with_base!` 폐기).
-  4. `DynamicRendering` (`LOAD_OP_CLEAR`, `VkRenderPass` 0개) 4-MRT G-Buffer(`RT0 SceneAlbedo+Emissive`, `RT1 SceneMaterial[R/M/OctVertexNormal]`, `RT2 SceneNormal+ShadingModelId`, `RT3 SceneVelocity[RG16F]`) + Reversed-Z `SceneDepth`, `STBN` 블루노이즈 무튀김 LOD(`LOD0..3`/`HLOD`/Octahedral Impostor).
-  5. **Slang 서피스 아키타입 7종 완성:** `gbuffer_standard`(+Unlit Emissive), `gbuffer_skinned`(65-bone + `prev_bones` 모션 벡터), `gbuffer_triplanar`(절벽/동굴 무-UV), `gbuffer_landscape_cdlod`(5레이어 Biplanar/Stochastic 안티타일링 + **`CDLOD` 정점 지오모핑 & `Hole Mask`**), `gbuffer_foliage_wind`(GPU 인스턴싱 풀/식생 캔틸레버 바람 + **이전 프레임 바람 변위 `SceneVelocity`** + `ShadingModelId::Foliage`), `gbuffer_character_face`(분리형 표정 UV 아틀라스 + `ShadingModelId::Subsurface`), 범용 `DynamicSurfaceStampFeature`(온디맨드 더티 스탬프 RT).
-- **검증 & 테스트 게이트:** 다중 머티리얼 `1,000+` 인스턴스 단일 Indirect Draw 호출, 4종 G-Buffer AOV 덤프 및 이동/바람 객체 비영 `SceneVelocity` 확인, 전 아키타입 `cook-shd`·`spirq`(`≤ 128B`)·`verify_cross_lang.py` PASS, VVL `0/0`.
+  3. 전역 `Set 0` Bindless `Sampler2D[1024]` 테이블(`PARTIALLY_BOUND | UPDATE_AFTER_BIND`, `NonUniformResourceIndex`).
+  4. `DynamicRendering` (`LOAD_OP_CLEAR`, `VkRenderPass` 0개) 4-MRT G-Buffer(`rt0_albedo_emissive`, `rt1_material_vnorm`, `rt2_normal_shading`, `rt3_velocity[RG16F]`) + Reversed-Z `D32_SFLOAT` 깊이.
+  5. **Slang 서피스 아키타입 7종 완성:** `gbuffer_standard`(+Unlit Emissive), `gbuffer_skinned`(65-bone + `prev_bones`), `gbuffer_triplanar`, `gbuffer_landscape_cdlod`(5레이어 Stochastic + `CDLOD` 모핑 & `Hole Mask`), `gbuffer_foliage_wind`(캔틸레버 바람 + 이전 프레임 바람 `SceneVelocity`), `gbuffer_character_face`(분리형 표정 UV), `DynamicSurfaceStampFeature`(더티/클린 게이트).
+- **완료 검증 결과 (Exit Gate 통과):**
+  - **셰이더 스위트 (`compile_phase7b_shader_suite`):** **`14/14` 컴파일 · `spirq` 리플렉션 통과** (`12` Slang + `2` GLSL, 최대 PushConstant **`112 B ≤ 128 B`**, 링크 진단 **0건**)
+  - **실측 텔레메트리 (`engine_cli phase7b-verify`, RTX 4080 SUPER, VVL `0/0`):**
+    - `1,024` 인스턴스(3메쉬 / 8머티리얼 SSBO / Bindless 텍스처) → **`indirect_draw_calls: 1`** (`vkCmdDrawIndexedIndirectCount`), 프러스텀 컬링 **`visible_instances: 823 / 1,024`** (`201`개 GPU 컬링)
+    - 3패스 GPU 총 **`0.041~0.047 ms`** (`hiz_cull_compute 0.013 ms`, `gbuffer_4mrt_indirect 0.024~0.030 ms`, `generate_min_z_compute 0.003 ms`)
+    - 비영 `SceneVelocity`: **`31,067` 픽셀** (`max_velocity_magnitude: 0.0238`)
+    - 5종 AOV PNG(`gbuf_albedo`, `gbuf_material`, `gbuf_normal`, `gbuf_velocity`, `hiz_mip0`) 시각 확인 완료, `DynamicSurfaceStampFeature` 클린/더티 게이트 통과, **VVL `0/0`**
+  - **정적 검증:** 3개 저장소 `fmt`/`clippy -D warnings`/`test` 경고·실패 **0건**, 전체 `.rs` **`≤ 600 LOC`** (`indirect.rs 586`, `context.rs 574`, `gbuffer.rs 522`)
 
-#### Phase 7-C: 디퍼드 데칼 · `Camera-Relative` `CSM`/`DPSM`/접촉 그림자 · Compute `GTAO`/`SSR`/`SSGI` · 동적 큐브맵 IBL · Tiled/Clustered 디퍼드 라이팅
+#### Phase 7-C: 디퍼드 데칼 · `Camera-Relative` `CSM`/`DPSM`/접촉 그림자 · Compute `GTAO`/`SSR`/`SSGI` · 동적 큐브맵 IBL · Tiled/Clustered 디퍼드 라이팅 ✅ 완료
 - **목표:** `RustEngine3D`에서 검증된 그림자·AO·GI·반사·동적 IBL 수식을 순수 Compute/DynamicRendering 패스로 승격하고, 고정 라이트 배열 한계와 데칼 부재를 보완합니다.
 - **원본 참조:** `render_shadow.rs`, `render_shadow_dpsm.frag`, `render_shadow_ao.frag`, `render_ssr.frag`, `render_ssgi.frag`, `RenderContext_LightProbe`, `{convolve,prefilter,blend}_cube_map.comp`, `composite_gbuffer.frag`
-- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/passes/{shadow_csm.rs, decal.rs, ss_gi.rs, light_probe.rs, deferred_light.rs}`, `ubuntunux_asset_manager/shaders/glsl/lighting/{gtao_bent_normal, ssr_trace, ssgi_trace, convolve_cube_map, prefilter_cube_map, blend_cube_map, deferred_lighting}.comp`
-- **구현 항목:**
-  1. `Camera-Relative` 텍셀 스냅 안정화 4-Cascade `CSM` + Indirect 컬링 다중 로컬 광원 `DPSM`/Spot Shadow Atlas + **Screen-Space Contact Shadows**.
-  2. 조명 전 G-Buffer 속성 덮어쓰기 **`Deferred Decal` 패스**(크레이터·혈흔·장판 예고용).
-  3. **순수 Compute 화면 공간 스택:** `GTAO + Bent Normal`, 시간축 누적 `Hi-Z SSR`, `SSGI`.
-  4. **시분할 동적 큐브맵 `LightProbe`:** 캡처 + `convolve`/`prefilter`/`blend` Compute IBL 갱신.
-  5. 수백 개 동적 광원을 처리하는 **Tiled / 3D-Clustered `Deferred Lighting Composite`**(`ShadingModelId` 5종 분기 + 태양/달 야간광 밸런스 + 선택형 `DDGI-lite`/`VK_KHR_ray_query` 확장 슬롯).
-- **검증 & 테스트 게이트:** 조명/그림자/반사/데칼/동적 IBL 검증 씬 골든 PNG SSIM & AOV 판독, 다중 포인트 라이트 부하 패스별 GPU 타임스탬프 JSON 기록, VVL `0/0`.
+- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/passes/{shadow_csm.rs, decal.rs, ss_gi.rs, light_probe.rs, deferred_light.rs}`, `engine_render/src/rhi_vk/{cube_image.rs, ibl_probe.rs, ss_gi_pass.rs, deferred_setup.rs, deferred_lighting.rs}`, `engine_cli/src/phase7c_cmd.rs`, `ubuntunux_asset_manager/shaders/glsl/lighting/{deferred_decal, gtao_bent_normal, ssr_trace, ssgi_trace, blend_cube_map, convolve_cube_map, prefilter_cube_map, deferred_lighting}.comp`
+- **완료 검증 결과 (`2026-12-28`, RTX 4080 SUPER):**
+  - **8종 GLSL Compute 셰이더 스위트:** `8/8` 컴파일 및 `spirq` 리플렉션 통과 (`max_push_constant_bytes: 32 B <= 128 B`, 진단 `0건`)
+  - **실전 검증 (`engine_cli phase7c-verify`, `640×360`):**
+    - 5종 `ShadingModelId`(`DefaultLit`/`SubsurfaceFace`/`Foliage`/`StylizedToon`/`Unlit`) + **4개 인플레이스 `Deferred Decal`** + **128개 동적 포인트 라이트** + 동적 큐브맵 IBL(`blend 0.55` → `convolve` → `prefilter`)
+    - 9패스 GPU 총 **`0.2218 ms`** (`hiz_cull 0.0096`, `gbuffer_4mrt_indirect 0.0145`, `generate_min_z 0.0031`, `deferred_decals 0.0061`, `dynamic_ibl 0.0143`, `gtao_bent_normal 0.0174`, `ssr_trace 0.0225`, `ssgi_trace 0.0123`, `deferred_lighting 0.1219 ms`)
+    - `repeat_golden_ssim = 1.0000`, `decal_delta_ssim = 0.9632 (< 0.998)`, `lights_delta_ssim = 0.9462 (< 0.98)`
+    - 4종 AOV PNG(`lit_final`, `gtao_bent_normal`, `ssr`, `ssgi`) 시각 확인 완료, **VVL `0/0`**
+  - **CPU/RenderGraph 검증:** 텍셀 스냅 4-Cascade `CSM`, `DpsmShadowAtlasLayout`, `LightProbeScheduler`, 5종 Phase 7-C `RenderFeature` 그래프 컴파일 통과
 
-#### Phase 7-D: 하이엔드 환경 · 볼류메트릭 포그 · Compute `FFT Ocean` & 통합 `Water`/`Waterfall` · 절차적 FX
+#### Phase 7-D: 하이엔드 환경 · 볼류메트릭 포그 · Compute `FFT Ocean` & 통합 `Water`/`Waterfall` · 절차적 FX ✅ 완료
 - **목표:** 하늘·대기·구름·볼류메트릭 안개·바다·호수·강·폭포·동굴 수면 및 절차적 화염/오라를 `StoneAge`/`RustEngine3D` 동등 이상 품질로 완성합니다.
 - **원본 참조:** `precomputed_atmosphere/*`(6종 LUT + 스카이 돔), `volumetric_fog_{inject,integrate}.comp`, `fft_ocean/*`, `render_water.glsl`, `ocean_water_shading.glsl`, `render_stylized_fx.glsl`
-- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/passes/{atmosphere.rs, froxel_fog.rs, ocean_water.rs, stylized_fx.rs}`, `ubuntunux_asset_manager/shaders/glsl/atmosphere/*.comp`, `ubuntunux_asset_manager/shaders/glsl/volumetrics/froxel_fog.comp`, `ubuntunux_asset_manager/shaders/glsl/ocean/fft_ocean.comp`, `ubuntunux_asset_manager/shaders/slang/passes/{water_surface, forward_stylized_fx}.slang`
-- **구현 항목:**
-  1. **Compute Bruneton `Precomputed Atmosphere`:** 6종 LUT(Transmittance/Irradiance/Single·Multiple Scattering) Compute 베이커(`studio_web` 실시간 대기 파라미터 연동) + 스카이 돔(태양/달/별/구름, 황혼·야간 밸런스) + `Aerial Perspective`.
-  2. **클러스터 로컬 광원 산란 통합 3D `Froxel Volumetric Fog`** (`inject` + 시간축 재투영 + `integrate`).
-  3. **Shared-Memory Compute `FFT Ocean` (`fft_ocean.comp`):** 스펙트럼/Slope Variance 3D LUT/IFFT/빗방울 파문/야코비안 폼.
-  4. **통합 `water_surface.slang`:** 무한 바다와 배치형 호수·강·**폭포 버텍스 유속**·동굴 수면이 단일 셰이더 공유(`SceneColorOpaque` 굴절, Beer-Lambert 흡수, 파도 마루 SSS, 해안선 깊이 포말, SSR/IBL 반사).
-  5. **`forward_stylized_fx.slang`:** 절차적 정점 파동 기반 화염/오라/에너지 쉴드 반투명 패스.
-- **검증 & 테스트 게이트:** 분화구 호수/해변 씬에서 낮·황혼·야간 대기, 3D Froxel 안개(AOV 인스펙터 확인), `FFT Ocean` + 호수/폭포 굴절·반사 시각 검증 & 골든 SSIM, GPU 타임스탬프 JSON, VVL `0/0`.
+- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/passes/{atmosphere.rs, froxel_fog.rs, ocean_water.rs, stylized_fx.rs}`, `engine_render/src/rhi_vk/{volume_image.rs, translucent_pipe.rs, env_scene_setup.rs, env_scene_record.rs, env_scene_pass.rs}`, `engine_cli/src/phase7d_cmd.rs`, `ubuntunux_asset_manager/shaders/glsl/{atmosphere/atmo_{transmittance, irradiance, scattering, sky_composite}, volumetrics/froxel_{inject, integrate}, ocean/fft_ocean_spectrum}.comp`, `ubuntunux_asset_manager/shaders/slang/passes/{water_surface, forward_stylized_fx}.slang`
+- **완료 검증 결과 (`2026-12-28`, RTX 4080 SUPER):**
+  - **11종 셰이더 스위트:** `7` GLSL Compute + `2` Slang VS/FS 페어(`water_surface`, `forward_stylized_fx`) `11/11` 컴파일 및 `spirq` 리플렉션 통과 (`max_push_constant_bytes: 64 B <= 128 B`, 진단 `0건`)
+  - **실전 검증 (`engine_cli phase7d-verify`, `640×360` 분화구 호수 + 절벽 폭포 + 오라 쉴드):**
+    - 6패스 GPU 총 **`0.0431 ms`** (`opaque_crater_gbuffer 0.0113`, `bruneton_atmo_luts 0.0061`, `froxel_fog_3d 0.0072`, `fft_ocean_spectrum 0.0020`, `atmo_sky_composite 0.0082`, `forward_water_and_fx 0.0082 ms`)
+    - `repeat_golden_ssim = 1.0000`, `day_vs_twilight_ssim = 0.9254 (< 0.95)`, `day_vs_night_ssim = 0.7965 (< 0.90)`, `fog_delta_ssim (night) = 0.7880 (< 0.99)`
+    - 6종 PNG(`env_day`, `env_twilight`, `env_night`, `atmo_transmittance_lut`, `froxel_fog_slice`, `fft_ocean_disp_foam`) 시각 확인 완료, **VVL `0/0`**, **`29/29` PASS**
 
-#### Phase 7-E: Temporal 업스케일러(`TAAU + RCAS` · `RenderUpscaler`) & 시네마틱/아티스틱 Post-FX 모듈 스위트
+#### Phase 7-E: Temporal 업스케일러(`TAAU + RCAS` · `RenderUpscaler`) & 시네마틱/아티스틱 Post-FX 모듈 스위트 ✅ 완료
 - **목표:** `render_final.frag`(874줄 단일 패스)와 `render_taa`/`render_motion_blur`를 독립 토글 가능한 Compute `RenderFeature` 체인으로 분해하고, 하이엔드 업스케일링 및 영화적 후처리 전종을 완성합니다.
 - **원본 참조:** `render_taa.frag`, `render_motion_blur.frag`, `render_final.frag`, `render_bloom_*.frag`, `compute_focus_distance.comp`, `depth_of_field.frag`, `light_shaft.frag`
-- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/upscaler.rs`, `engine_render/src/passes/{taau_rcas.rs, motion_blur.rs, bokeh_dof.rs, bloom_godrays.rs, tonemap_grade.rs}`, `ubuntunux_asset_manager/shaders/glsl/postfx/{taau_resolve, rcas_hdr, motion_blur, bokeh_dof, bloom_dual_filter, god_rays, auto_exposure, tonemap_grade, stylized_outline, retro_16bit}.comp`
-- **구현 항목:**
-  1. **`TAAU` Temporal Super-Resolution + HDR-Safe AMD `RCAS` + `RenderUpscaler` 플러그인 트레이트:** Reversed-Z 3×3 최근접 속도 팽창, `YCoCg` 분산 AABB 클리핑, Catmull-Rom 재구성(`0.5x~1.0x` 내부 → `1.0x` 디스플레이), 외부 **`FSR 2/3` / `XeSS` / `DLSS`** 어댑터 경계 정의.
-  2. **타일 최대 속도 + 픽셀 재구성 `Velocity Motion Blur`**(ON/OFF·강도 파라미터).
-  3. **Reversed-Z `Physical Bokeh DoF`:** 5-tap 안정화 오토포커스(및 `.scenario` 수동 초점) + 12-tap Vogel 디스크 보케(하늘·전경 실루엣 보호).
-  4. **Karis + CoD Dual-Filter 5-Mip Tent `HDR Bloom`** & **태양/달 방사형 `God-Rays`**.
-  5. **낮/동굴/밤 보정 로그 루마 `Auto-Exposure`** + **`AgX Punchy` & `ACES Filmic` 듀얼 톤매퍼** + **`32³` 3D Color Grading LUT** + **Vignette**.
-  6. **Depth+Normal Sobel `Stylized Ink Outline`** & **지터 보정 `16-Bit Retro Pixel-Art` 모드**.
-- **검증 & 테스트 게이트:** `0.67x → 1.0x TAAU + RCAS` 대 네이티브 `1.0x` SSIM/선명도 비교 리포트, `Motion Blur`/`Bokeh DoF`/`Bloom`/`God-Rays`/`AgX` vs `ACES`/`16-Bit Retro` 개별 토글 A/B PNG 및 패스별 GPU 타임스탬프 JSON, VVL `0/0`.
+- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/upscaler.rs`, `engine_render/src/passes/{taau_rcas.rs, motion_blur.rs, bokeh_dof.rs, bloom_godrays.rs, tonemap_grade.rs}`, `engine_render/src/rhi_vk/{postfx_lut.rs, postfx_setup.rs, postfx_record.rs, postfx_tail.rs, postfx_pass.rs}`, `engine_cli/src/{phase7e_cmd.rs, phase7e_scene.rs}`, `ubuntunux_asset_manager/shaders/glsl/postfx/{taau_resolve, rcas_hdr, motion_blur, bokeh_dof, bloom_dual_filter, god_rays, auto_exposure, tonemap_grade, stylized_outline, retro_16bit}.comp`
+- **완료 검증 결과 (`2026-12-28`, RTX 4080 SUPER):**
+  - **10종 GLSL Compute 셰이더 스위트:** `10/10` 컴파일 및 `spirq` 리플렉션 통과 (`max_push_constant_bytes: 48 B <= 128 B`, 진단 `0건`)
+  - **실전 검증 (`engine_cli phase7e-verify`, `0.67x 429×241 → 1.0x 640×360` 4프레임 Halton 지터):**
+    - 11패스 GPU 총 **`0.0594 ms`** (네이티브 `1.0x`: `0.0553 ms`)
+    - `repeat_golden_ssim = 1.0000`, `taau_vs_native_ssim = 0.9835 (≥ 0.88)`, **`rcas_sharpness_ratio = 1.3854 (+38.5% 선명도)`**
+    - 개별 토글 델타 SSIM: `motion_blur 0.9905`, `bokeh_dof 0.8570`, `bloom_godrays 0.9253`, `agx_vs_aces 0.8302`, `lut_warm 0.9878`, `outline 0.9301`, `retro_16bit 0.8158`
+    - 9종 PNG(`native_100x`, `taau_067x_rcas`, `ab_*`) 시각 확인 완료, **VVL `0/0`**, **`30/30` PASS**
 
-#### Phase 7-F: 네이티브 해상도 GPU 오버레이(`UI`/`swash` 폰트/`Sprite2D`/`3D DebugWire`·선택 외곽선) & 런타임 `.scene`/`.model`/`.matinst` 로더
+#### Phase 7-F: 네이티브 해상도 GPU 오버레이(`UI`/`swash` 폰트/`Sprite2D`/`3D DebugWire`·선택 외곽선) & 런타임 `.scene`/`.model`/`.matinst` 로더 ✅ 완료
 - **목표:** 업스케일 블러 없는 `1.0x` 네이티브 오버레이를 완성하고, 코드에 에셋 경로를 하드코딩하지 않고 데이터 파일만으로 씬·모델·재질·한글 HUD·콜리전 와이어를 즉시 구동합니다.
-- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/passes/{ui_overlay.rs, debug_wire.rs}`, `engine_runtime/src/scene_loader.rs`, `core_schema`(필요 시 **Additive-Only** DTO)
-- **구현 항목:**
-  1. `DisplayOutputExtent`(`1.0x` 네이티브) 위 `RenderFramePacket::{ui_primitives, sprites_2d, debug_primitives}` GPU 렌더링(`sprite_2d.slang` + `swash` 한글 아틀라스 + 3D 선/캡슐/AABB/`BoundBox`/선택 객체 하이라이트).
-  2. `SceneRuntimeLoader`: `VirtualAssetIo` 경유 `.scene` + `.hfield` + `.model` + `.matinst` 로드 → `SimWorld`/`PhysicsWorld`/`VkRenderer` 자동 등록 + `AutoCookWatcher` 라이브 핫리로드.
-- **검증 & 테스트 게이트:** 하드코딩 메쉬 경로 0줄로 `.scene` 로드·렌더(`0.67x` 업스케일 중에도 한글 HUD `1.0x` 선명도 유지 + 3D 콜리전 와이어), 오프스크린/윈도우 일치, `verify-golden`·`verify_cross_lang.py` PASS, VVL `0/0`.
+- **대상 파일 (`≤ 600 LOC`):** `engine_render/src/passes/{ui_overlay.rs, debug_wire.rs}`, `engine_render/src/rhi_vk/{overlay_setup.rs, overlay_record.rs, overlay_pass.rs}`, `engine_runtime/src/scene_loader.rs`, `engine_cli/src/{phase7f_cmd.rs, phase7f_scene.rs}`, `ubuntunux_asset_manager/shaders/slang/passes/debug_wire.slang`
+- **완료 검증 결과 (`2026-12-28`, RTX 4080 SUPER — Phase 7 전체 완료):**
+  - **4종 Slang 오버레이 셰이더 스위트:** `sprite_2d.slang` + `debug_wire.slang` VS/FS `4/4` 컴파일 및 `spirq` 리플렉션 통과 (`max_push_constant_bytes: 96 B <= 128 B`, 진단 `0건`)
+  - **실전 검증 (`engine_cli phase7f-verify`, `0.67x 429×241 → 1.0x 640×360`):**
+    - `VirtualAssetIo` 경유 `crater_lake_rim.scene`(`.hfield`, `allied_vanguard`/`earth_demon_lord` `.gltf`+`.dds`, `.model`, `.matinst`) 하드코딩 0줄 로드 + `HotReloadBridge` 라이브 리로드(`reload_generation: 1`) 및 `standalone_in_memory_fallback` 검증 통과
+    - 4패스 GPU 총 **`0.0316 ms`** (standalone **`0.0352 ms`**), `glyphs_emitted: 25`, `debug_wire_vertices: 146`, `ui_indices: 180`
+    - `overlay_delta_ssim = 0.8787 (< 0.96)`, `repeat_golden_ssim = 1.0000`, `hud_region_sharpness = 29.48 vs 0.00`
+    - `scene_067x_no_overlay.png` / `scene_067x_native_1x_overlay.png` 시각 확인 완료(분화구 호수 지형·양측 액터·선명한 `1.0x` 한글 HUD·3D 선택/콜리전 와이어), **`31/31` PASS (`50.57 s`)**, **VVL `0/0`**
 
-#### Phase 8-A: `blender_addon_v2` 실전 익스포터 완성 & glTF 스킨/애니 디코더
+#### Phase 8-A: `blender_addon_v2` 실전 익스포터 완성 & glTF 스킨/애니 디코더 ✅ 완료
 - **목표:** 실제 게임 제작에 쓸 수 있는 Blender → 엔진 5종+애니메이션 에셋 익스포트/디코드 루프를 완성합니다.
-- **대상 파일 (`≤ 600 LOC`):** `ubuntunux_asset_manager/blender_addon_v2/{export_mesh.py, export_anim.py, export_model.py, export_scene.py, export_fx.py, export_scenario.py}`, `engine_render/src/assets_skinned.rs`, `core_schema`(**Additive-Only** `SkeletonData`, `AnimClipData`, `AnimEventMarker`)
-- **구현 항목:**
-  1. MikkTSpace 탄젠트 익스포트 활성화.
-  2. **분리형 공유/리타게팅 애니메이션 클립 `.gltf`(Action/NLA + 타임라인 이벤트 마커 JSON)** 기본 지원 + **단일 파일 내장형 `.gltf`** 겸용.
-  3. Blender 자식 콜라이더(`UCX_*/UBX_*/USP_*/UCP_*` + `_camera_collision`), 본 소켓 Empty, `.scene` TRS/라이트/스폰, `.fx`, `.scenario` 실계층 추출(`LayerExportContext` 소유 레이어 격리 유지).
-  4. Rust glTF 스킨/웨이트/InverseBindMatrices/애니 채널 디코더(`VirtualAssetIo`, `F * M * F` RH→LH 변환).
-- **검증 & 테스트 게이트:** 헤드리스 Blender 5.3으로 리그 + 공유 클립 3종 + 콜리전/소켓 + `.scene` 익스포트 → `asset-layers --strict` PASS → `blender_addon_unittest` & Rust 로더 왕복 검증 PASS.
+- **대상 파일 (`≤ 600 LOC`):** `ubuntunux_asset_manager/crates/core_math/src/coords.rs`, `ubuntunux_asset_manager/crates/core_schema/src/anim.rs`, `ubuntunux_asset_manager/blender_addon_v2/{export_mesh.py, export_anim.py, export_model.py, export_scene.py, export_fx.py, export_scenario.py}`, `engine_render/src/assets_skinned.rs`, `engine_cli/src/phase8a_cmd.rs`
+- **완료 검증 결과 (`2026-12-28`, Blender 5.3.1):**
+  - Layer 0 Additive-Only: `convert_gltf_bone_matrix_rh_to_lh`(`F * M * F`, `det > 0`) + `SkeletonData`/`BoneDefDto`/`AnimClipData`/`AnimChannelDto`/`AnimEventMarker` 스키마 등록(기존 `25`종 무변경)
+  - `blender_addon_v2`: MikkTSpace 탄젠트, Blender 5.3 slotted Action 분리형 공유 클립(`.gltf`+`.anim.json`) & 내장 클립 겸용, `UCX_/UBX_/USP_/UCP_`+`_camera_collision`·본 소켓·씬/FX/시나리오 계층 추출 (`blender_addon_unittest` **`7/7` PASS**)
+  - `engine_cli phase8a-verify` 실측: `rig_bones: 5`, `vertices: 24`, `indices: 36`, `has_tangents: true`, `max_weight_sum_err: 0.0`, `min_ibm_determinant: 1.0`, **`max_rest_skin_err: 5.68e-8`**, `embedded_clips: 1`, `split_clips: ["idle", "walk", "attack_heavy"]`, `attack_marker_count: 2` (`attack_has_ranged_hit: true`), `animated_bone_delta: 0.1788`, `hfield: true`, `colliders: 2` (`camera` 포함), `sockets: 1`
+  - **`32/32` PASS (`57.04 s`)**, `forge_verify_golden` & `verify_cross_lang` PASS, VVL **`0/0`**
 
-#### Phase 8-B: Layer 1 고정 틱 결정론 스켈레탈 애니메이션 프레임워크 (`sim_kits::anim`)
+#### Phase 8-B: Layer 1 고정 틱 결정론 스켈레탈 애니메이션 프레임워크 (`sim_kits::anim`) ✅ 완료
 - **목표:** 애니메이션·소켓·루트모션·이벤트를 시뮬레이션 권위로 올려 헤드리스/리플레이/렌더가 동일하게 동작하게 합니다.
-- **대상 파일 (`≤ 600 LOC`):** `sim_kits/src/anim/{mod.rs, skeleton.rs, clip.rs, blend.rs, layer_mask.rs, root_motion.rs, ik.rs, notify.rs}` (`engine_render::skinning` 순수 수학 코어 이관 후 Layer 2는 소비/재익스포트)
-- **구현 항목:**
-  1. 60 Hz 결정론 키프레임 샘플러, 크로스페이드, 1D/2D 블렌드 스페이스.
-  2. 상/하체 본 마스크 오버라이드·애디티브 레이어, 루트모션 델타 추출, rest-delta 비율 보존 리타게팅.
-  3. 2-Bone 발/에임 IK + 후방 반구 에임 감쇠, 제네릭 태그 `AnimNotify` 구간/트리거 방출, 동적 본 소켓 행렬.
-  4. 보간된 `skin_matrices` / `prev_skin_matrices` → `RenderFramePacket` 추출.
-- **검증 & 테스트 게이트:** GPU 0% `10,000틱` 쌍둥이 `BLAKE3` 일치, `capture-filmstrip` `3×4` 스킨드 블렌드/소켓/모션벡터 시각 확인, `foot_skate_cm_per_sec` 측정, VVL `0/0`.
+- **대상 파일 (`≤ 600 LOC`):** `sim_kits/src/anim/{mod.rs, skeleton.rs, clip.rs, blend.rs, layer_mask.rs, root_motion.rs, ik.rs, notify.rs}`, `engine_render/src/skinning.rs`(재익스포트 전환), `engine_cli/src/phase8b_cmd.rs`
+- **완료 검증 결과 (`2026-12-28`, RTX 4080 SUPER):**
+  - Layer 1 순수 CPU(`unsafe_code = "forbid"`, GPU/IO 0%) 이관 완료: 60 Hz 샘플러, 크로스페이드, 1D/2D 블렌드 스페이스, 상/하체 마스크·애디티브, 루트모션 래핑 추출·XZ 제거, 비율 보존 리타게팅, 해석적 2-Bone 발/에임 IK + 후방 반구 감쇠, 제네릭 태그 `AnimNotify`, 동적 본 소켓(`hand_r_weapon`)
+  - `engine_cli phase8b-verify`: `10,000틱` 쌍둥이 `BLAKE3` 일치 (`b15489a6...`), `root_motion_distance: 366.62 m`, `triggers/enters/exits: 208/208/208`, **`ik_foot_error_m: 7.60e-8 m`**, **`foot_skate: 4.80 cm/s`**, 리타게팅 길이 보존/후방 에임 감쇠 `0.0` 통과
+  - `phase8b_anim_filmstrip.png`(`1034×584`, `4×3` 12프레임 관절 포즈 + `hand_r_weapon` 황금해머 스윙) 시각 확인 완료, **`33/33` PASS (`53.69 s`)**, VVL **`0/0`**
 
-#### Phase 8-C: 공간 SAH BVH · 결정론 Kinematic 캐릭터 모터 · 3D 본-캡슐 스윕 히트 쿼리 · 관절 제한 래그돌
+#### Phase 8-C: 공간 SAH BVH · 결정론 Kinematic 캐릭터 모터 · 3D 본-캡슐 스윕 히트 쿼리 · 관절 제한 래그돌 ✅ 완료
 - **목표:** 3D 액션·RPG·FPS가 공통으로 쓰는 물리 충돌·이동·근접/원거리 타격 판정 코어를 완성합니다.
-- **대상 파일 (`≤ 600 LOC`):** `sim_kits/src/{spatial_bvh.rs, motor_kinematic.rs, hit_query.rs}`, `sim_kits/src/physics/{mod.rs, shapes.rs, ragdoll.rs}`
-- **구현 항목:**
-  1. 선형 리스트 `CollisionBvh`를 실제 SAH AABB 트리로 교체 + Box/Sphere/Capsule/Convex 복합 셰이프.
-  2. `BehaviorRegistry` 플러그형 `KinematicCharacterMotor`(경사 제한, 계단 스텝업, 벽 슬라이딩, 액터 간 캡슐 밀어내기, 코요테/선입력 점프, 감쇠 외부 임펄스).
-  3. `sim_kits::hit_query`: `BoneCapsuleHitbox` + 무기 소켓 궤적 `ShapeSweep`/`CapsuleOverlap` + 스윙별 중복 적중 필터(`HitFilterSet`).
-  4. 데이터 드리븐 관절 제한(Joint-Limited) 래그돌 전환기.
-- **검증 & 테스트 게이트:** 경사/계단/벽 테스트 코스 바닥 낙하·터널링 `0건`, 3D 캡슐 스윕 적중 `replay-debug` 1틱 Diff 및 `DebugWire` 필름스트립 시각 확인.
+- **대상 파일 (`≤ 600 LOC`):** `sim_kits/src/{spatial_bvh.rs, motor_kinematic.rs, hit_query.rs}`, `sim_kits/src/physics/{mod.rs, shapes.rs, ragdoll.rs}`, `engine_cli/src/phase8c_cmd.rs`
+- **완료 검증 결과 (`2026-12-28`, RTX 4080 SUPER — Phase 8 전체 완료):**
+  - `CollisionBvh`: 8-bin 3축 SAH AABB 트리 + near-first 레이캐스트 (`512`볼륨 → `255`노드, **`12`노드 방문 / `42×` 프루닝**, 브루트포스 완전 일치) + Box/Sphere/Capsule/Convex 복합 셰이프(`CompoundCollider`)
+  - `KinematicCharacterMotor`: 경사 제한(`65°` 차단), 계단 스텝업(`0.30 m` **4/4 등반**), 벽 슬라이딩(`132`회, 터널링 `0`), 액터 캡슐 분리, 코요테/선입력 점프, 감쇠 외부 임펄스 (`360틱` 쌍둥이 `BLAKE3` 일치, 바닥 낙하 `0`)
+  - `sim_kits::hit_query`: `hand_r_weapon` 소켓 궤적 서브스텝 캡슐 스윕 + `HitFilterSet` 중복 적중 차단 (`hits: 1`, 1틱 섭동 분기 검증 완료)
+  - 관절 제한(`GenericJointBuilder` `LOCKED_SPHERICAL_AXES` + `AngX/Y/Z` 대칭 한계) `rapier3d 0.36` 5-본 래그돌 (`min_y: 0.299`, `max_span: 0.846 m`)
+  - `phase8c_collision_overlay.png`(`DebugWire` 오버레이) 시각 확인 완료, **`34/34` PASS (`58.68 s`)**, VVL **`0/0`**
 
-#### Phase 9-A: 범용 액션 타임라인 · 선입력 버퍼 · 카메라 리그 · `NavAgent` · 전술 AI · 가중치 스폰
+#### Phase 9-A: 범용 액션 타임라인 · 선입력 버퍼 · 카메라 리그 · `NavAgent` · 전술 AI · 가중치 스폰 ✅ 완료
 - **목표:** 특정 게임 규칙 없이 데이터 주입만으로 구동되는 범용 액션/전술/군집 프레임워크를 완성하고 라이프심 잔재를 제거합니다.
-- **대상 파일 (`≤ 600 LOC`):** `sim_kits/src/{action_timeline.rs, input_buffer.rs, stat_modifier.rs, camera_rig.rs, nav_agent.rs, tactical_ai.rs, spawn_director.rs}`, `sim_kits/src/agent_ai/utility.rs`(`evaluate_wardrobe_gift` 제거)
-- **구현 항목:**
-  1. `InputBufferQueue`, 제네릭 `Startup/Active/Recovery/CancelWindow` 상태기, `StatModifierStack`(Base/Add/Mul/Timed).
-  2. `CameraRig`(오빗, 소프트/하드 타겟 락온 프레이밍, 트라우마 셰이크, `_camera_collision` 스윕).
-  3. `NavAgent`(A* 코너 스무딩, 로컬 회피, 끼임 복구, `FlowField`+`Boids` 군집).
-  4. 데이터 드리븐 `TacticalFsm` + `AiProfile` 응답 곡선 + `PlayPatternTracker` 훅, `SeededRng` `WeightedSpawnDirector`.
-- **검증 & 테스트 게이트:** `50 에이전트 × 20,000틱` 쌍둥이 `BLAKE3` 일치, `sim_kits` 내 라이프심 심볼 `0건`, `Data Atlas`/`studio_web` AI 곡선·스폰 테이블 노출 확인.
+- **대상 파일 (`≤ 600 LOC`):** `sim_kits/src/{action_timeline.rs, input_buffer.rs, stat_modifier.rs, camera_rig.rs, nav_agent.rs, tactical_ai.rs, spawn_director.rs}`, `sim_kits/src/agent_ai/{utility.rs, mod.rs}`(`evaluate_wardrobe_gift`/`WardrobeDecision` 제거), `engine_cli/src/phase9a_cmd.rs`
+- **완료 검증 결과 (`2026-12-29`):**
+  - `sim_kits/src/` 내 `wardrobe` 잔재 **0건** 확인 (`game_next`는 로컬 헬퍼로 치환해 RNG/밸런스 결과 무변경)
+  - `engine_cli phase9a-verify`: `50 agents × 20,000 ticks` (`1,000,000` agent-ticks × 쌍둥이 2회 **`214.1 ms`**), **`twin_hashes_match: true`** (`81b6af8c...`), `fsm_transitions: 327,497`, `action_cancel_succeeded: true`, `stat_modifier_expired: true`, `camera_collision_clamped: true`, `camera_shake_applied: true`, `nav_stuck_recoveries_tested: true`, `spawned_wave_total: 30`
+  - `phase9a_atlas_tables.json` (`AiProfile` 곡선/`SpawnDirectorConfig`/`ActionTimelineDef`/`CameraRigConfig` + JSON Schema) 출력 확인, **`35/35` PASS (`57.85 s`)**, VVL **`0/0`**
 
-#### Phase 9-B: `CosmeticWorld` GPU 파티클/리본 트레일 & 순수 Rust 입력(`gilrs`)·오디오(`cpal`)·UI 상호작용
+#### Phase 9-B: `CosmeticWorld` GPU 파티클/리본 트레일 & 순수 Rust 입력(`gilrs`)·오디오(`cpal`)·UI 상호작용 ✅ 완료
 - **목표:** 시뮬레이션 결정론을 전혀 오염시키지 않으면서 시각 VFX, 실제 게임패드/마우스 입력, 실제 3D 오디오 출력, 실사용 UI를 연결합니다.
-- **대상 파일 (`≤ 600 LOC`):** `sim_world/src/cosmetic.rs`, `engine_render/src/passes/particles_fx.rs`, `ubuntunux_asset_manager/shaders/glsl/fx/particle_sim.comp`, `ubuntunux_asset_manager/shaders/slang/passes/fx_translucent.slang`, `engine_runtime/src/{input_devices.rs, audio_device.rs}`, `sim_kits/src/{ui_core.rs, l10n.rs}`
-- **구현 항목:**
-  1. `.fx` 드리븐 `CosmeticWorld` 이미터 + GPU Compute 파티클/무기 리본 트레일(`Forward Translucent` 패스).
-  2. 순수 Rust `cpal` 출력 스트림(락프리 SPSC 링) → `SpatialAudioEngine3D`, 루프 BGM/앰비언트 크로스페이드, 보이스 스틸링, `SimEvent` 오디오 라우터(`ADR-003`/`ADR-013`, C DLL 0개).
-  3. `gilrs` 게임패드 + `winit` Raw 마우스 델타 + 리바인딩 액션 맵 → `(Tick, PlayerId, InputFrame)`.
-  4. `ui_core` 마우스 호버/클릭 히트테스트, 텍스트 줄바꿈, 폴백 안전 범용 `L10nCatalog`(EN/KR).
-- **검증 & 테스트 게이트:** FX/오디오 ON vs OFF 간 `SimWorld` `BLAKE3` 완전 일치, 헤드리스 CI 무디바이스 안전 폴백, 실실행 `ImpactSyncReport ≤ 16.67~33ms`, `audit_audio.py` PASS, VVL `0/0`.
+- **대상 파일 (`≤ 600 LOC`):** `sim_world/src/cosmetic.rs`, `engine_render/src/{passes/particles_fx.rs, rhi_vk/particles_setup.rs, rhi_vk/particles_pass.rs}`, `ubuntunux_asset_manager/shaders/glsl/fx/particle_sim.comp`, `ubuntunux_asset_manager/shaders/slang/passes/fx_translucent.slang`, `ubuntunux_asset_manager/crates/engine_pipeline/src/cook_shd/suite_fx.rs`, `engine_runtime/src/{input_devices.rs, audio_device.rs}`, `sim_kits/src/{ui_core.rs, l10n.rs}`, `engine_cli/src/phase9b_cmd.rs`
+- **완료 검증 결과 (`2026-12-29`, RTX 4080 SUPER):**
+  - **셰이더 스위트 (`compile_phase9b_shader_suite`):** `3/3` 컴파일 · `spirq` 리플렉션 통과 (`particle_sim.comp` + `fx_translucent.slang` VS/FS, 최대 PushConstant **`64 B ≤ 128 B`**, 진단 **0건**)
+  - **격리·결정론 & GPU VFX (`engine_cli phase9b-verify`):** FX/오디오 ON vs OFF `SimWorld` `BLAKE3` 100% 일치(`fce5baa6...`), GPU Compute 파티클 **`256`개** + 무기 리본 트레일 **`114`정점** 총 **`0.0513 ms`**, `fx_delta_ssim: 0.9762`, `repeat_golden_ssim: 1.0000`, `phase9b_vfx_off.png`/`phase9b_vfx_trails.png` 시각 확인 완료
+  - **오디오·입력·UI:** `cpal_hardware` 실장치 초기화(헤드리스 폴백 완비), `.bank` **`2`종** 로드, 보이스 스틸링 **`10`건**, BGM 크로스페이드 PASS, `ImpactSync` **`0.0 ms`**, `gilrs` 게임패드(`headless_fallback: false`)+Raw 마우스 델타→`InputBuffer`, `ui_core` 호버/클릭 & EN/KR `L10nCatalog`·줄바꿈 PASS
+  - **`audit_audio.py` PASS (`banks=2, failed=0, warnings=0`), `--profile full --static --build` `42/42` PASS (`60.91 s`, 런타임 `36/36`), VVL `0/0`**
 
-#### Phase 9-C: 시나리오 컷신 실행기 · 버전 관대형 세이브/옵션 IO · 인게임 `EngineCommand` 콘솔 · `2-Frame Ring` 모드
+#### Phase 9-C: 시나리오 컷신 실행기 · 버전 관대형 세이브/옵션 IO · 인게임 `EngineCommand` 콘솔 · `2-Frame Ring` 모드 ✅ 완료
 - **목표:** 컷신 연출, 영속 저장, 실시간 디버깅, 멀티스레드 파이프라이닝 등 상용 게임 제작 필수 런타임 셸을 마감합니다.
-- **대상 파일 (`≤ 600 LOC`):** `sim_kits/src/scenario_coop.rs`, `engine_runtime/src/{persistence.rs, console_overlay.rs, runner.rs}`
-- **구현 항목:**
-  1. Blender `.scenario` 카메라 스플라인/컷·액터 트랙·큐·`ControlMode` 격리 실행기.
-  2. 필드/열거형 변경에 관대한 범용 세이브/옵션 JSON 영속화(`Layer 2/3` IO 어댑터).
-  3. `EngineCommand`/`EngineQuery` 버스에 직결되는 인게임 디버그 콘솔 오버레이.
-  4. `runner.rs` 내 결정론 락스텝 모드와 병행하는 선택형 `PipelinedTwoFrameRing` 멀티스레드 모드.
-- **검증 & 테스트 게이트:** 컷신→플레이 `ControlMode` 인계 테스트, 구/신 스키마 세이브 호환 테스트, 콘솔 커맨드 왕복, `2-Frame Ring` 120프레임 데드락 `0건` · VVL `0/0`.
+- **대상 파일 (`≤ 600 LOC`):** `sim_kits/src/scenario_coop.rs` (`532`), `engine_runtime/src/{persistence.rs (306), console_overlay.rs (320), runner_pipelined.rs (133), runner.rs (596)}`, `engine_cli/src/phase9c_cmd.rs` (`317`)
+- **완료 검증 결과 (`2026-12-29`, RTX 4080 SUPER — Phase 9 전체 완료):**
+  - `.scenario` v2 컷신(`ScenarioPlayer`): Catmull-Rom 스플라인 + 하드 컷(`is_cut: true`), 액터 트랙, 단발 큐 **`2`건**, 컷신 중 입력 차단 확인 및 `ControlMode::Gameplay` 깔끔한 인계 PASS
+  - 버전 관대형 Save/Options IO(`PersistenceStore`): 구 v1 누락 필드/`"nightmare_dlc"`→`SaveDifficulty::Unknown`, 미래 v3 미인식 필드(`future_guild_rank`, `future_hdr_nits`) 왕복 보존, 원자적 저장+`BLAKE3` 체크섬 및 변조 차단 PASS
+  - 인게임 디버그 콘솔(`DebugConsoleOverlay`): `spawn`/`tuning`/`entities`/`world`/raw `query` 왕복 및 UI 오버레이(`2`쿼드/`7`라벨) 출력 PASS
+  - **`PipelinedTwoFrameRing` (`bounded(2)`, 무-`Mutex`):** Vulkan 1.3 **`120`프레임 / `120`틱 / 제출 `120` / 데드락 `0건` / 평균 `0.0106 ms` GPU**, **`--profile full --static --build` `43/43` PASS (`57.88 s`, 런타임 `37/37`), VVL `0/0`**
 
-#### Phase 10: 게임 제작 돌입 최종 검증 게이트 (Minimal Reference Sandbox & Cross-Project Freeze)
+#### Phase 10: 게임 제작 돌입 최종 검증 게이트 (Minimal Reference Sandbox & Cross-Project Freeze) ✅ 완료
 - **목표:** 전체 엔진·범용 프레임워크·제작 파이프라인을 **최소 레퍼런스 샌드박스(플레이어 1캐릭터 + 더미/보스 1타겟)**로 종단 관통 검증하고 본편 제작 돌입을 선언합니다.
-- **대상 파일:** `GoldenHammer/crates/{gh_domain, gh_app, gh_cli}` (1v1 샌드박스 최소 배선), `GoldenHammer/tools/build_gh_assets_blender.py`, `deploy.py`
-- **구현 항목:**
-  1. Blender로 익스포트한 1개 `.scene` + 리깅 캐릭터 `.model`(분리형 공유 클립) + 더미/보스 1타겟을 하드코딩 없이 로드.
-  2. G-Buffer Indirect+Bindless + `sim_kits::anim` + 3D 캡슐 스윕 `hit_query` + `KinematicCharacterMotor` + `CameraRig`(락온/셰이크) + `TacticalFsm` + Decal/파티클 + `cpal` `.bank` SFX/루프 + `gilrs`/마우스/선입력 + HUD/콘솔/세이브 전 기능 동시 연결.
-  3. `game_next verify-e2e` 및 `ubuntunux_asset_manager` 크로스-언어 계약 무결성 재확인 + `deploy.py` Linux/Windows `.zip`(사전 컴파일 SPIR-V + `UBPK`) 검증.
-- **최종 Exit Gate (게임 제작 돌입 기준):** `ubuntunux_asset_manager` · `ubuntunux-engine` · `GoldenHammer` 전체 `./run_test.sh --profile full --static --build` 100% PASS, `PersonaPlaytestBot` · `PlaytestWatchdog` · `ImpactSyncReport` · `LocomotionFeelReport` · `audit_audio.py` PASS, 배포판 독립 실행 **VVL 에러 `0` / 경고 `0`**. → **이 게이트 통과 즉시 `GoldenHammer` 본편(6개 지역·보스 4종·전선 캠페인 통합) 리소스·게임 로직 제작에 돌입합니다.**
+- **대상 파일 (`≤ 600 LOC`):** `GoldenHammer/crates/gh_domain/src/{sandbox.rs (598), sandbox_rig.rs (115)}`, `GoldenHammer/crates/gh_cli/src/{phase10_cmd.rs (254), phase10_render.rs (444)}`, `ubuntunux-engine/crates/sim_world/src/cosmetic.rs` (`.fx` 별칭), `ubuntunux-engine/crates/sim_kits/src/scenario_coop.rs` (`.scenario` 별칭), `ubuntunux-engine/tools/verify_engine.py` (`phase9b`/`phase9c` 편입)
+- **완료 검증 결과 (`2026-12-29`, RTX 4080 SUPER — Phase 7~10 전체 완료 · 게임 제작 돌입 게이트 통과):**
+  - **최소 1v1 레퍼런스 샌드박스 (`gh_cli phase10-sandbox`):** `open_project_vfs(".")`로 Blender 익스포트 실에셋(`crater_lake_rim.scene`/`.hfield`, `allied_vanguard`/`earth_demon_lord` `.model`/`.gltf`/`.dds`, `hammer_shockwave.fx`, `crater_boss_intro.scenario`, `.bank` 2종) 하드코딩 0줄 로드
+    - `cutscene_handed_over: true`, `determinism_isolated: true` (`2a29b07e...`), `hits_landed: 7`, `boss_hp_after: 0.0`, **`impact_sync_max_ms: 0.0`**, `foot_skate: 4.5 cm/s`
+    - `cpal_hardware` (`2` `.bank`, RMS>0), `gilrs` (`headless_fallback: false`), `console_verified: true`, `persistence_verified: true`, `watchdog_passed: true`
+    - Vulkan 1.3 GPU: `ParticlesFxPass` **`48` 파티클 / `102` 리본 정점 / `0.042 ms` / `delta_ssim: 0.9657`** + `NativeOverlayPass` **`47` 한글 글리프 / `0.033 ms`**, `phase10_sandbox_vfx.png` & `phase10_sandbox_hud.png` 시각 확인 완료, **VVL `0/0`**
+  - **3개 저장소 통합 풀 러너 100% PASS:**
+    - `ubuntunux_asset_manager`: **`11/11` PASS (`8.64 s`)**
+    - `ubuntunux-engine`: **`28/28` PASS (`55.45 s`)**
+    - `GoldenHammer`: **`44/44` PASS (`47.56 s`)**
+  - **결정론적 크로스 플랫폼 패키징 (`python3 deploy.py --platforms auto`, `24.5 s`):** `dist/GoldenHammer.zip` **`15.06 MB` (`15,791,314 B`, `77`파일, `layer_overrides: 0`)**, Linux + Windows(`x86_64-pc-windows-gnu`, `cpal`/`gilrs` 포함) 빌드 성공, 압축 해제 실행 `precompiled_spirv` **VVL `0/0`**, `wine gh_app.exe --help` **PASS** → **`GoldenHammer` 본편(6개 지역·보스 4종·전선 캠페인 통합) 제작 돌입 준비 완료.**

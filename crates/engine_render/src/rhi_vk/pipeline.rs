@@ -29,6 +29,7 @@ pub struct StaticPbrPipeline {
     pub pipeline_layout: vk::PipelineLayout,
     pub pipeline: vk::Pipeline,
     pub sampler: vk::Sampler,
+    pub mip_lod_bias: f32,
 }
 
 impl StaticPbrPipeline {
@@ -209,7 +210,38 @@ impl StaticPbrPipeline {
             pipeline_layout,
             pipeline,
             sampler,
+            mip_lod_bias: 0.0,
         })
+    }
+
+    #[allow(unsafe_code)]
+    pub fn set_mip_lod_bias(
+        &mut self,
+        device: &ash::Device,
+        bias: f32,
+    ) -> Result<bool, RenderError> {
+        let clamped = bias.clamp(-4.0, 0.0);
+        if (self.mip_lod_bias - clamped).abs() < 1e-4 {
+            return Ok(false);
+        }
+        let sampler_info = vk::SamplerCreateInfo::default()
+            .mag_filter(vk::Filter::LINEAR)
+            .min_filter(vk::Filter::LINEAR)
+            .mipmap_mode(vk::SamplerMipmapMode::LINEAR)
+            .address_mode_u(vk::SamplerAddressMode::REPEAT)
+            .address_mode_v(vk::SamplerAddressMode::REPEAT)
+            .address_mode_w(vk::SamplerAddressMode::REPEAT)
+            .mip_lod_bias(clamped)
+            .min_lod(0.0)
+            .max_lod(vk::LOD_CLAMP_NONE);
+        let new_sampler = unsafe { device.create_sampler(&sampler_info, None) }
+            .map_err(|err| RenderError::Vulkan(err.to_string()))?;
+        let old = std::mem::replace(&mut self.sampler, new_sampler);
+        if old != vk::Sampler::null() {
+            unsafe { device.destroy_sampler(old, None) };
+        }
+        self.mip_lod_bias = clamped;
+        Ok(true)
     }
 
     #[allow(unsafe_code)]

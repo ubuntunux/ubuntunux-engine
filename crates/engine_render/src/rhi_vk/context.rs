@@ -2,7 +2,7 @@ use crate::rhi::RenderError;
 use ash::vk;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_void;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 #[derive(Default)]
 pub struct ValidationCounters {
@@ -61,10 +61,16 @@ pub struct VkContext {
     pub transfer_queue_family: u32,
     pub has_dedicated_transfer_queue: bool,
     pub bindless_supported: bool,
+    pub draw_indirect_count_supported: bool,
+    pub multi_draw_indirect_supported: bool,
     pub ray_query_supported: bool,
     pub device: ash::Device,
     pub graphics_queue: vk::Queue,
+    pub transfer_queue: vk::Queue,
     pub command_pool: vk::CommandPool,
+    pub transfer_command_pool: vk::CommandPool,
+    pub transfer_timeline_semaphore: vk::Semaphore,
+    pub(crate) transfer_timeline_value: std::sync::atomic::AtomicU64,
     destroyed: bool,
 }
 
@@ -184,25 +190,44 @@ impl VkContext {
         let transfer_queue_family = dedicated_transfer.unwrap_or(graphics_queue_family);
 
         let queue_priorities = [1.0_f32];
-        let queue_infos = [vk::DeviceQueueCreateInfo::default()
-            .queue_family_index(graphics_queue_family)
-            .queue_priorities(&queue_priorities)];
+        let mut queue_infos = vec![
+            vk::DeviceQueueCreateInfo::default()
+                .queue_family_index(graphics_queue_family)
+                .queue_priorities(&queue_priorities),
+        ];
+        if has_dedicated_transfer_queue {
+            queue_infos.push(
+                vk::DeviceQueueCreateInfo::default()
+                    .queue_family_index(transfer_queue_family)
+                    .queue_priorities(&queue_priorities),
+            );
+        }
 
-        // Vulkan 1.2 optional descriptor indexing (Bindless textures).
+        // Vulkan 1.1/1.2 optional descriptor indexing (Bindless), draw parameters, indirect count, timeline semaphores.
+        let mut supported11 = vk::PhysicalDeviceVulkan11Features::default();
         let mut supported12 = vk::PhysicalDeviceVulkan12Features::default();
-        let mut supported_features2 =
-            vk::PhysicalDeviceFeatures2::default().push_next(&mut supported12);
+        let mut supported_features2 = vk::PhysicalDeviceFeatures2::default()
+            .push_next(&mut supported11)
+            .push_next(&mut supported12);
         // SAFETY: Valid physical device and properly chained feature query structs.
         unsafe {
             instance.get_physical_device_features2(physical_device, &mut supported_features2)
         };
         let bindless_supported = supported12.descriptor_binding_partially_bound == vk::TRUE
             && supported12.descriptor_binding_sampled_image_update_after_bind == vk::TRUE
-            && supported12.runtime_descriptor_array == vk::TRUE;
+            && supported12.runtime_descriptor_array == vk::TRUE
+            && supported12.shader_sampled_image_array_non_uniform_indexing == vk::TRUE;
+        let draw_indirect_count_supported = supported12.draw_indirect_count == vk::TRUE;
+        let timeline_supported = supported12.timeline_semaphore == vk::TRUE;
+        let mut features11 = vk::PhysicalDeviceVulkan11Features::default()
+            .shader_draw_parameters(supported11.shader_draw_parameters == vk::TRUE);
         let mut features12 = vk::PhysicalDeviceVulkan12Features::default()
             .descriptor_binding_partially_bound(bindless_supported)
             .descriptor_binding_sampled_image_update_after_bind(bindless_supported)
-            .runtime_descriptor_array(bindless_supported);
+            .runtime_descriptor_array(bindless_supported)
+            .shader_sampled_image_array_non_uniform_indexing(bindless_supported)
+            .draw_indirect_count(draw_indirect_count_supported)
+            .timeline_semaphore(timeline_supported);
 
         // Probe optional `VK_KHR_ray_query` extension without requiring it.
         // SAFETY: Valid physical device extension enumeration.
@@ -219,8 +244,10 @@ impl VkContext {
             .synchronization2(true);
         // SAFETY: Querying supported device features for optional anisotropy.
         let supported_features = unsafe { instance.get_physical_device_features(physical_device) };
+        let multi_draw_indirect_supported = supported_features.multi_draw_indirect == vk::TRUE;
         let features = vk::PhysicalDeviceFeatures::default()
-            .sampler_anisotropy(supported_features.sampler_anisotropy == vk::TRUE);
+            .sampler_anisotropy(supported_features.sampler_anisotropy == vk::TRUE)
+            .multi_draw_indirect(multi_draw_indirect_supported);
 
         let mut device_exts = Vec::new();
         if enable_swapchain {
@@ -231,6 +258,7 @@ impl VkContext {
             .queue_create_infos(&queue_infos)
             .enabled_extension_names(&device_exts)
             .enabled_features(&features)
+            .push_next(&mut features11)
             .push_next(&mut features12)
             .push_next(&mut features13);
 
@@ -239,6 +267,12 @@ impl VkContext {
             .map_err(|err| RenderError::Vulkan(format!("vkCreateDevice failed: {err}")))?;
         // SAFETY: Queue index 0 was requested in `queue_infos`.
         let graphics_queue = unsafe { device.get_device_queue(graphics_queue_family, 0) };
+        let transfer_queue = if has_dedicated_transfer_queue {
+            // SAFETY: Dedicated transfer queue family index 0 was requested in `queue_infos`.
+            unsafe { device.get_device_queue(transfer_queue_family, 0) }
+        } else {
+            graphics_queue
+        };
 
         let pool_info = vk::CommandPoolCreateInfo::default()
             .queue_family_index(graphics_queue_family)
@@ -246,6 +280,27 @@ impl VkContext {
         // SAFETY: Valid logical device and queue family index.
         let command_pool = unsafe { device.create_command_pool(&pool_info, None) }
             .map_err(|err| RenderError::Vulkan(format!("vkCreateCommandPool failed: {err}")))?;
+
+        let transfer_pool_info = vk::CommandPoolCreateInfo::default()
+            .queue_family_index(transfer_queue_family)
+            .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
+        // SAFETY: Valid logical device and transfer queue family index.
+        let transfer_command_pool = unsafe {
+            device.create_command_pool(&transfer_pool_info, None)
+        }
+        .map_err(|err| RenderError::Vulkan(format!("transfer command pool failed: {err}")))?;
+
+        let mut timeline_type = vk::SemaphoreTypeCreateInfo::default()
+            .semaphore_type(vk::SemaphoreType::TIMELINE)
+            .initial_value(0);
+        let timeline_info = vk::SemaphoreCreateInfo::default().push_next(&mut timeline_type);
+        // SAFETY: Timeline semaphore feature enabled via Vulkan 1.2 features.
+        let transfer_timeline_semaphore = if timeline_supported {
+            unsafe { device.create_semaphore(&timeline_info, None) }
+                .map_err(|err| RenderError::Vulkan(format!("timeline semaphore failed: {err}")))?
+        } else {
+            vk::Semaphore::null()
+        };
 
         Ok(Self {
             entry,
@@ -263,10 +318,16 @@ impl VkContext {
             transfer_queue_family,
             has_dedicated_transfer_queue,
             bindless_supported,
+            draw_indirect_count_supported,
+            multi_draw_indirect_supported,
             ray_query_supported,
             device,
             graphics_queue,
+            transfer_queue,
             command_pool,
+            transfer_command_pool,
+            transfer_timeline_semaphore,
+            transfer_timeline_value: AtomicU64::new(0),
             destroyed: false,
         })
     }
@@ -361,6 +422,16 @@ impl VkContext {
         // SAFETY: Strict reverse destruction order after `device_wait_idle`.
         unsafe {
             let _ = self.device.device_wait_idle();
+            if self.transfer_timeline_semaphore != vk::Semaphore::null() {
+                self.device
+                    .destroy_semaphore(self.transfer_timeline_semaphore, None);
+                self.transfer_timeline_semaphore = vk::Semaphore::null();
+            }
+            if self.transfer_command_pool != vk::CommandPool::null() {
+                self.device
+                    .destroy_command_pool(self.transfer_command_pool, None);
+                self.transfer_command_pool = vk::CommandPool::null();
+            }
             if self.command_pool != vk::CommandPool::null() {
                 self.device.destroy_command_pool(self.command_pool, None);
                 self.command_pool = vk::CommandPool::null();
