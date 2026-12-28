@@ -39,6 +39,7 @@ pub struct VkRenderer {
     pub(crate) aov_pass: Option<AovInspectorPipeline>,
     pub(crate) aov_config: AovInspectConfig,
     pub(crate) rg_runtime: VkRenderGraphRuntime,
+    pub(crate) full_gfx: Option<crate::rhi_vk::full_gfx_runtime::FullGraphicsRuntime>,
     pub(crate) dual_res: DualResolutionConfig,
     pub(crate) last_rg_stats: RgFrameExecutionStats,
     pub(crate) camera_ubo: GpuBuffer,
@@ -149,6 +150,7 @@ impl VkRenderer {
             aov_pass: None,
             aov_config: AovInspectConfig::default(),
             rg_runtime: VkRenderGraphRuntime::default(),
+            full_gfx: None,
             dual_res: DualResolutionConfig::new(disp_w, disp_h, 1.0),
             last_rg_stats: RgFrameExecutionStats::default(),
             camera_ubo,
@@ -205,6 +207,9 @@ impl VkRenderer {
         if let Some(aov) = self.aov_pass.as_mut() {
             aov.resize_output(&self.ctx, w, h)?;
         }
+        if let Some(fg) = self.full_gfx.as_mut() {
+            fg.resize(&self.ctx, w, h)?;
+        }
         Ok(())
     }
 
@@ -221,6 +226,32 @@ impl VkRenderer {
             old.destroy(&self.ctx.device);
         }
         Ok(())
+    }
+
+    /// Attaches the unified real-time full-graphics pipeline (Phase 7-B ~ 9-B)
+    /// so all modern graphics features run live in both windowed and headless modes.
+    pub fn attach_full_graphics_pipeline(
+        &mut self,
+        blobs: crate::rhi_vk::FullGraphicsShaderBlobs,
+    ) -> Result<(), RenderError> {
+        let (dw, dh) = self.dual_res.display_extent();
+        let fg =
+            crate::rhi_vk::full_gfx_runtime::FullGraphicsRuntime::create(&self.ctx, dw, dh, blobs)?;
+        self.ctx.wait_idle();
+        if let Some(mut old) = self.full_gfx.replace(fg) {
+            old.destroy(&self.ctx.device);
+        }
+        Ok(())
+    }
+
+    pub fn has_full_graphics_pipeline(&self) -> bool {
+        self.full_gfx.is_some()
+    }
+
+    pub fn set_full_graphics_extras(&mut self, extras: crate::rhi_vk::FullGraphicsFrameExtras) {
+        if let Some(fg) = self.full_gfx.as_mut() {
+            fg.set_extras(extras);
+        }
     }
 
     pub fn register_aov_demo_targets(&mut self) -> Result<(), RenderError> {
@@ -295,6 +326,9 @@ impl VkRenderer {
             self.ctx.wait_idle();
             old.destroy(&self.ctx.device);
         }
+        if let Some(fg) = self.full_gfx.as_mut() {
+            fg.register_mesh(&self.ctx, guid, mesh)?;
+        }
         Ok(())
     }
 
@@ -307,6 +341,9 @@ impl VkRenderer {
         if let Some(mut old) = self.textures.insert(guid, gpu) {
             self.ctx.wait_idle();
             old.destroy(&self.ctx.device);
+        }
+        if let Some(fg) = self.full_gfx.as_mut() {
+            fg.register_texture(&self.ctx, guid, texture)?;
         }
         Ok(())
     }
@@ -341,6 +378,9 @@ impl VkRenderer {
                 mat.descriptor_set = new_set;
                 rebound += 1;
             }
+        }
+        if let Some(fg) = self.full_gfx.as_mut() {
+            let _ = fg.register_texture(&self.ctx, guid, texture);
         }
         Ok(rebound)
     }
@@ -408,6 +448,9 @@ impl VkRenderer {
                 descriptor_set,
             },
         );
+        if let Some(fg) = self.full_gfx.as_mut() {
+            fg.register_material(guid, params, albedo_texture);
+        }
         Ok(())
     }
 
@@ -420,6 +463,9 @@ impl VkRenderer {
         self.dual_res = DualResolutionConfig::new(w, h, self.dual_res.render_scale);
         if let Some(aov) = self.aov_pass.as_mut() {
             aov.resize_output(&self.ctx, w, h)?;
+        }
+        if let Some(fg) = self.full_gfx.as_mut() {
+            fg.resize(&self.ctx, w, h)?;
         }
         Ok(())
     }
@@ -434,6 +480,9 @@ impl VkRenderer {
 
         self.rg_runtime
             .destroy(&self.ctx.device, &mut self.vram_pool);
+        if let Some(mut fg) = self.full_gfx.take() {
+            fg.destroy(&self.ctx.device);
+        }
         if let Some(mut aov) = self.aov_pass.take() {
             aov.destroy(&self.ctx.device);
         }

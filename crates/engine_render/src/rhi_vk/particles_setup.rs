@@ -144,6 +144,15 @@ impl FxTranslucentPipe {
         dev: &ash::Device,
         shaders: &ShaderBinaryPair,
     ) -> Result<Self, RenderError> {
+        Self::create_with_format(dev, shaders, vk::Format::R8G8B8A8_UNORM)
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn create_with_format(
+        dev: &ash::Device,
+        shaders: &ShaderBinaryPair,
+        color_format: vk::Format,
+    ) -> Result<Self, RenderError> {
         let pc_range = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::VERTEX)
             .offset(0)
@@ -223,7 +232,7 @@ impl FxTranslucentPipe {
         let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blends);
         let dyn_s = vk::PipelineDynamicStateCreateInfo::default()
             .dynamic_states(&[vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR]);
-        let color_fmts = [vk::Format::R8G8B8A8_UNORM];
+        let color_fmts = [color_format];
         let mut rendering = vk::PipelineRenderingCreateInfo::default()
             .color_attachment_formats(&color_fmts)
             .depth_attachment_format(vk::Format::D32_SFLOAT);

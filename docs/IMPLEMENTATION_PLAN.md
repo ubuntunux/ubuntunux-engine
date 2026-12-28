@@ -470,3 +470,12 @@ flowchart LR
     - `ubuntunux-engine`: **`28/28` PASS (`55.45 s`)**
     - `GoldenHammer`: **`44/44` PASS (`47.56 s`)**
   - **결정론적 크로스 플랫폼 패키징 (`python3 deploy.py --platforms auto`, `24.5 s`):** `dist/GoldenHammer.zip` **`15.06 MB` (`15,791,314 B`, `77`파일, `layer_overrides: 0`)**, Linux + Windows(`x86_64-pc-windows-gnu`, `cpal`/`gilrs` 포함) 빌드 성공, 압축 해제 실행 `precompiled_spirv` **VVL `0/0`**, `wine gh_app.exe --help` **PASS** → **`GoldenHammer` 본편(6개 지역·보스 4종·전선 캠페인 통합) 제작 돌입 준비 완료.**
+
+#### 실시간 통합 풀 그래픽스 파이프라인 활성화 (`VkRenderer` + `gh_app` + `deploy.py`) ✅ 완료
+- **목표:** 개별 검증 패스에 나뉘어 있던 Phase 7-B ~ 9-B 전 현대 그래픽스 기능을 단일 실시간 `VkRenderer` 경로(windowed 스왑체인 + headless 오프스크린 공통)에 통합해 기본 활성화합니다 (`retro_16bit`만 HD 선명도 유지를 위해 OFF, UI 토글은 추후 UI 완성 시 추가 예정).
+- **대상 파일 (`≤ 600 LOC`):** `ubuntunux_asset_manager/shaders/glsl/{lighting/deferred_lighting_hdr.comp, atmosphere/atmo_deferred_composite.comp}`, `engine_pipeline/src/cook_shd/{suite_fx.rs, mod.rs}`, `engine_render/src/rhi_vk/{full_gfx_types.rs (205), full_gfx_setup.rs (372), full_gfx_defaults.rs (278), full_gfx_record.rs (433), full_gfx_present.rs (424), full_gfx_runtime.rs (577), renderer.rs (517), draw.rs (598), postfx_record.rs (447), deferred_setup.rs (540), particles_setup.rs (270), bindless.rs (475)}`, `GoldenHammer/crates/gh_cli/src/export_cmd.rs (148)`, `GoldenHammer/crates/gh_app/src/{full_shaders.rs (157), shaders.rs (208), app.rs (531), main.rs (227)}`, `GoldenHammer/deploy.py`
+- **완료 검증 결과 (`2026-12-29`, RTX 4080 SUPER):**
+  - Additive-Only Linear-HDR `deferred_lighting_hdr.comp` + `atmo_deferred_composite.comp` 추가, `present_srgb` 스테이징 복사로 `*_SRGB` 스왑체인 이중 감마 방지, `retro_16bit` OFF + `ACES Filmic` + 절제된 `Froxel Fog`/Bloom/`32³` Warm LUT/아웃라인 + `1.0x` 네이티브 한글 `swash` HUD 배너 적용
+  - `gh_app --mode headless --max-frames 24`: **`0.313 ms` GPU**, `full_graphics_enabled: true`, **`VVL 0/0`**, `final_frame.png` 시각 확인 완료
+  - 3개 저장소 정적 검증(`fmt`/`clippy -D warnings`/`test`) 및 전체 러너 통과: `ubuntunux_asset_manager` **`7/7` (`4.69 s`)**, `ubuntunux-engine` **`23/23` (`34.16 s`)**, `GoldenHammer` **`44/44` (`79.41 s`)**
+  - `python3 deploy.py --platforms auto` (`23.85 s`): `dist/GoldenHammer.zip` **`15.74 MB` (`16,504,656 B`, `147`파일, `full_gfx/` 35종 사전 컴파일 SPIR-V 포함)**, 압축 해제 헤드리스 `precompiled_spirv` + `full_graphics_enabled: true` + **VVL `0/0`**, `wine gh_app.exe --help` **PASS**

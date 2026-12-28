@@ -69,15 +69,15 @@ pub use rhi::{
 };
 pub use rhi_vk::{
     CubeImage, DebugWireGpuPipe, DebugWirePushConstants, DeferredLightingPass, DeferredPassReport,
-    DynamicCubemapIbl, EnvironmentPassReport, EnvironmentScenePass, GBufferFrameReport,
-    GBufferIndirectPass, GBufferPushConstants, GlobalFrameUniform, GpuImage3D, InstanceDataGpu,
-    MAX_BINDLESS_TEXTURES, MaterialDataGpu, MeshArenaSlice, NativeOverlayPass, OverlayPassReport,
-    ParticlesFxPass, ParticlesFxPassReport, Phase7cShaderBlobs, Phase7dShaderBlobs,
-    Phase7eShaderBlobs, Phase7fShaderBlobs, Phase9bShaderBlobs, PostFxChainConfig, PostFxChainPass,
-    PostFxPassReport, SHADING_DEFAULT_LIT, SHADING_FOLIAGE, SHADING_STYLIZED_TOON,
-    SHADING_SUBSURFACE_FACE, SHADING_UNLIT, Sprite2dGpuPipe, Sprite2dPushConstants,
-    TransferBenchResult, TranslucentDrawRef, VkRenderer, compute_timestamp_mask, screen_ortho_vk,
-    timestamp_ticks_to_ms,
+    DynamicCubemapIbl, EnvironmentPassReport, EnvironmentScenePass, FullGraphicsFrameExtras,
+    FullGraphicsShaderBlobs, GBufferFrameReport, GBufferIndirectPass, GBufferPushConstants,
+    GlobalFrameUniform, GpuImage3D, InstanceDataGpu, MAX_BINDLESS_TEXTURES, MaterialDataGpu,
+    MeshArenaSlice, NativeOverlayPass, OverlayPassReport, ParticlesFxPass, ParticlesFxPassReport,
+    Phase7cShaderBlobs, Phase7dShaderBlobs, Phase7eShaderBlobs, Phase7fShaderBlobs,
+    Phase9bShaderBlobs, PostFxChainConfig, PostFxChainPass, PostFxPassReport, SHADING_DEFAULT_LIT,
+    SHADING_FOLIAGE, SHADING_STYLIZED_TOON, SHADING_SUBSURFACE_FACE, SHADING_UNLIT,
+    Sprite2dGpuPipe, Sprite2dPushConstants, TransferBenchResult, TranslucentDrawRef, VkRenderer,
+    compute_timestamp_mask, screen_ortho_vk, timestamp_ticks_to_ms,
 };
 pub use skinning::{
     AnimationPose, BoneDef, BoneSocketDef, FaceAtlasUv, MAX_SKIN_BONES, MasterPoseSync,

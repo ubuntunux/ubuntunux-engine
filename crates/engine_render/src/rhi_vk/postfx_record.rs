@@ -167,12 +167,6 @@ pub(crate) fn record_postfx_chain(
     let comp = vk::PipelineStageFlags2::COMPUTE_SHADER;
     let wr = vk::AccessFlags2::SHADER_WRITE;
     let rd = vk::AccessFlags2::SHADER_READ;
-    let disp_s = [
-        disp_w as f32,
-        disp_h as f32,
-        1.0 / disp_w as f32,
-        1.0 / disp_h as f32,
-    ];
 
     cmd_image_barrier2_ex(
         d,
@@ -225,6 +219,44 @@ pub(crate) fn record_postfx_chain(
         comp,
     );
     profiler.end_pass(d, cmd, p);
+
+    record_postfx_from_hdr(
+        d,
+        cmd,
+        profiler,
+        fx,
+        disp_w,
+        disp_h,
+        jitter_ndc,
+        reset_history,
+        cfg,
+    );
+}
+
+/// Runs TAAU -> RCAS -> MotionBlur -> BokehDoF -> Bloom -> GodRays -> AutoExposure ->
+/// AgX/ACES+LUT32 -> StylizedOutline -> Retro16Bit assuming `fx.hdr_internal`, `depth`,
+/// `normal`, and `velocity` are already in `SHADER_READ_ONLY_OPTIMAL`.
+#[allow(unsafe_code, clippy::too_many_arguments)]
+pub(crate) fn record_postfx_from_hdr(
+    d: &ash::Device,
+    cmd: vk::CommandBuffer,
+    profiler: &mut VkGpuProfiler,
+    fx: &PostFxGpuResources,
+    disp_w: u32,
+    disp_h: u32,
+    jitter_ndc: [f32; 2],
+    reset_history: bool,
+    cfg: &PostFxChainConfig,
+) {
+    let comp = vk::PipelineStageFlags2::COMPUTE_SHADER;
+    let wr = vk::AccessFlags2::SHADER_WRITE;
+    let rd = vk::AccessFlags2::SHADER_READ;
+    let disp_s = [
+        disp_w as f32,
+        disp_h as f32,
+        1.0 / disp_w as f32,
+        1.0 / disp_h as f32,
+    ];
 
     let p = profiler.begin_pass(d, cmd, "taau_resolve");
     barrier_color(

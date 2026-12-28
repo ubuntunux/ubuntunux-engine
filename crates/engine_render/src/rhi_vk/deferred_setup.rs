@@ -51,6 +51,31 @@ impl DeferredComputeResources {
         ibl: &DynamicCubemapIbl,
         sh: &Phase7cShaderBlobs<'_>,
     ) -> Result<Self, RenderError> {
+        Self::create_with_lit_format(
+            ctx,
+            width,
+            height,
+            max_decals,
+            max_lights,
+            targets,
+            ibl,
+            sh,
+            vk::Format::R8G8B8A8_UNORM,
+        )
+    }
+
+    #[allow(unsafe_code, clippy::too_many_arguments)]
+    pub(crate) fn create_with_lit_format(
+        ctx: &VkContext,
+        width: u32,
+        height: u32,
+        max_decals: usize,
+        max_lights: usize,
+        targets: &GBufferTargets,
+        ibl: &DynamicCubemapIbl,
+        sh: &Phase7cShaderBlobs<'_>,
+        lit_format: vk::Format,
+    ) -> Result<Self, RenderError> {
         let dev = &ctx.device;
         let sampler = unsafe {
             dev.create_sampler(
@@ -126,7 +151,7 @@ impl DeferredComputeResources {
         let gtao_img = GpuImage::create_2d(ctx, width, height, 1, fmt, img_u, asp)?;
         let ssr_img = GpuImage::create_2d(ctx, width, height, 1, fmt, img_u, asp)?;
         let ssgi_img = GpuImage::create_2d(ctx, width, height, 1, fmt, img_u, asp)?;
-        let lit_img = GpuImage::create_2d(ctx, width, height, 1, fmt, img_u, asp)?;
+        let lit_img = GpuImage::create_2d(ctx, width, height, 1, lit_format, img_u, asp)?;
 
         use vk::DescriptorType as DT;
         let decal_stage = ComputeStage::create(

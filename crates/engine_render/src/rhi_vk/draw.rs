@@ -76,7 +76,20 @@ impl VkRenderer {
 
         let mut draw_count = 0usize;
         let mut triangle_count = 0u64;
-        let rg_stats = {
+        let rg_stats = if let Some(fg) = self.full_gfx.as_mut() {
+            let out = crate::rhi_vk::full_gfx_types::FullGfxOutput::OffscreenReadback {
+                readback_buffer: self.offscreen.readback.buffer,
+            };
+            let res = fg.record_frame(&self.ctx, cmd, &mut self.profiler, packet, out);
+            match res {
+                Ok((dc, tc)) => {
+                    draw_count = dc;
+                    triangle_count = tc;
+                    Ok(self.last_rg_stats.clone())
+                }
+                Err(err) => Err(err),
+            }
+        } else {
             let compiled = self
                 .rg_runtime
                 .compiled
@@ -261,7 +274,17 @@ impl VkRenderer {
             Err(err) => return Err(RenderError::Vulkan(err.to_string())),
         };
         let target_image = sc.images[image_index as usize];
+        let target_format = sc.format;
         let render_finished = sc.render_finished_semaphores[image_index as usize];
+        if self.full_gfx.is_some() {
+            // `FullGraphicsRuntime` owns shared frame UBOs/render targets; wait on both fences before overwriting.
+            unsafe {
+                self.ctx
+                    .device
+                    .wait_for_fences(&sc.in_flight_fences, true, u64::MAX)
+                    .map_err(|err| RenderError::Vulkan(err.to_string()))?;
+            }
+        }
 
         unsafe {
             self.ctx
@@ -286,7 +309,24 @@ impl VkRenderer {
                 .begin_command_buffer(cmd, &begin)
                 .map_err(|err| RenderError::Vulkan(err.to_string()))?;
         }
-        let stats = {
+        let stats = if let Some(fg) = self.full_gfx.as_mut() {
+            let sc_mut = self.swapchain.as_mut().unwrap();
+            sc_mut.profilers[frame_idx].reset_for_frame(&self.ctx.device, cmd);
+            let out = crate::rhi_vk::full_gfx_types::FullGfxOutput::SwapchainPresent {
+                image: target_image,
+                format: target_format,
+            };
+            let (dc, tc) = fg.record_frame(
+                &self.ctx,
+                cmd,
+                &mut sc_mut.profilers[frame_idx],
+                packet,
+                out,
+            )?;
+            draw_count = dc;
+            triangle_count = tc;
+            self.last_rg_stats.clone()
+        } else {
             let sc_mut = self.swapchain.as_mut().unwrap();
             sc_mut.profilers[frame_idx].reset_for_frame(&self.ctx.device, cmd);
             let compiled = self
@@ -410,8 +450,8 @@ impl VkRenderer {
         let (view, view_proj) = compute_camera_relative_matrices(&packet.camera, Some(aspect));
         let sun = safe_normalize(&packet.environment.sun_direction);
         let ubo = CameraUniformData {
-            view_proj_cam_rel: mat4_to_cols(&view_proj),
-            view_cam_rel: mat4_to_cols(&view),
+            view_proj_cam_rel: crate::rhi_vk::full_gfx_types::mat4_to_cols(&view_proj),
+            view_cam_rel: crate::rhi_vk::full_gfx_types::mat4_to_cols(&view),
             sun_dir_intensity: [sun.x, sun.y, sun.z, packet.environment.sun_intensity],
             camera_world_pos_pad: [
                 packet.camera.position.x,
@@ -555,13 +595,4 @@ fn record_scene_draws(
         device.cmd_end_rendering(cmd);
     }
     (draw_count, triangle_count)
-}
-
-fn mat4_to_cols(m: &nalgebra::Matrix4<f32>) -> [[f32; 4]; 4] {
-    [
-        [m.m11, m.m21, m.m31, m.m41],
-        [m.m12, m.m22, m.m32, m.m42],
-        [m.m13, m.m23, m.m33, m.m43],
-        [m.m14, m.m24, m.m34, m.m44],
-    ]
 }

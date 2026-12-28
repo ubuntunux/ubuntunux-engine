@@ -360,6 +360,25 @@ impl GlobalBindlessTable {
         Ok(slot)
     }
 
+    /// Overwrites an existing bindless texture array slot in place (for live hot-reload).
+    #[allow(unsafe_code)]
+    pub fn update_texture_slot(&self, ctx: &VkContext, slot: u32, view: vk::ImageView) {
+        if slot >= MAX_BINDLESS_TEXTURES {
+            return;
+        }
+        let info = [vk::DescriptorImageInfo::default()
+            .sampler(self.sampler)
+            .image_view(view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let write = [vk::WriteDescriptorSet::default()
+            .dst_set(self.descriptor_set)
+            .dst_binding(5)
+            .dst_array_element(slot)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&info)];
+        unsafe { ctx.device.update_descriptor_sets(&write, &[]) };
+    }
+
     pub fn upload_frame_data(
         &self,
         ctx: &VkContext,
