@@ -4,7 +4,7 @@
 
 `RustEngine3D`(~6.7만 줄)와 `StoneAge`(~17.5만 줄)에 축적된 핵심 자산을 선별 이식하되, `static mut` 전역 포인터·라이프타임(`'a`) 전염·GPU-로직 결합을 제거하고 **엔진 9-크레이트(+ `game_next`) 도메인 통합 + 리소스 제작 3원화 + 웹 브라우저 `Data Atlas` + Zero-Step 자동 핫리로드 + MCP 닫힌 루프**로 재설계했습니다.
 
-> **업스트림 동기화 원칙:** `RustEngine3D`와 `StoneAge`는 계속 변경되므로, 기능을 옮겨올 때마다 [AGENTS.md](AGENTS.md)의 **Pre-Port Upstream Re-Audit 게이트**에 따라 최신 커밋을 재분석하고 설계/구현 계획 문서를 먼저 갱신합니다. (기준선 `2026-12-27`: `RustEngine3D @ 33629d9`, `StoneAge @ 510c9432`)
+> **업스트림 동기화 원칙:** `RustEngine3D`와 `StoneAge`는 계속 변경되므로, 기능을 옮겨올 때마다 [AGENTS.md](AGENTS.md)의 **Pre-Port Upstream Re-Audit 게이트**에 따라 최신 커밋을 재분석하고 설계/구현 계획 문서를 먼저 갱신합니다. (기준선 `2026-12-28`: `RustEngine3D @ 33629d9`, `StoneAge @ d2b7a9ab`)
 >
 > **실전 검증 프로젝트 (Living Testbed):** 외부 호스트 저장소 `GoldenHammer`(서브모듈 마운트)가 [상세 구현 계획서](docs/IMPLEMENTATION_PLAN.md)의 Phase 순서에 맞춰 **노드 기반 전략 캠페인 전선 시뮬레이션(동시 점령 · 보상 성장 vs 시간/인물 생존) + 결정론적 3D 액션 전투**로 본 엔진을 공동 검증합니다. 엔진 크레이트 자체는 5장르 범용 · 무전역 불변식을 유지합니다.
 
@@ -18,22 +18,23 @@
 - **Zero Lifetime Infection & `#![forbid(unsafe_code)]`:** 모든 참조는 강타입 Generational Handle(`Handle<T>`, `EntityId`, `WidgetId`)과 128-bit BLAKE3 `AssetGuid`로 통일합니다.
 - **Hybrid SimWorld & 결정론 멀티스레딩 (`ADR-004`, `ADR-008`):** `hecs` + `Typed World Resources` + `SlotMap` + `Sim/Cosmetic` 분리 구조와 `Sim ↔ RenderFramePacket ↔ Render` 2-Frame Ring 및 `rayon` Read-Only Gather-Apply 패턴으로 결정론(`BLAKE3`)과 병렬 성능을 동시 확보합니다.
 - **Native-First 보안 스트리밍 & 멀티플레이 경계 (`ADR-007`):** Vulkan 1.3(`ash`) 기반 `VirtualAssetIo`(`rustls` TLS 1.3 + `ed25519` 서명 + `BLAKE3` 검증 + Data-Only 디코더)로 런타임 다운로드·스트리밍·업로드를 안전하게 지원하며, `(Tick, PlayerId, InputFrame)` 경계로 `quinn`/`renet`/`ggrs` 멀티플레이를 수용합니다.
-- **현대적 `Clustered Forward+` & 다장르 대응 (`ADR-008`):** `Hi-Z Thin Prepass + GPU-Driven Clustered Forward+`, Froxel Volumetrics, `Camera-Relative Rendering`, 6-DoF 쿼터니언 회전, 2D `SpriteBatch`/`TileChunk`로 `RPG/FPS/RTS/2D/Flight` 장르를 모두 수용합니다.
+- **현대적 `Hybrid G-Buffer Deferred` · GPU-Driven Indirect · Bindless (`ADR-008` v2.5):** Vulkan 1.3 `DynamicRendering` 4-MRT G-Buffer + `Hi-Z` Indirect Draw + 전역 `Set 0` Bindless/`MaterialData` SSBO + Slang 서피스 아키타입(`Triplanar`/`CDLOD`/`Foliage`/`Face`/`StylizedFX`/`DynamicStamp`) + `Deferred Decal` + `GTAO/SSR/SSGI`/동적 IBL + Compute `Bruneton Sky`/`Froxel Fog`/`FFT Ocean`·통합 `Water`/`Waterfall` + 이중 해상도 `TAAU+RCAS`(`RenderUpscaler`) + `Bokeh DoF`/`Motion Blur`/`CoD Tent Bloom`/`God-Rays`/`AgX`·`ACES`+`32³` LUT/`16-Bit Retro` + `Forward Translucent` + `Camera-Relative Rendering`으로 `StoneAge` 100% 패리티 이상과 `RPG/FPS/RTS/2D/Flight` 다장르를 모두 수용합니다.
 - **Universal SPIR-V Pipeline (`ADR-002`):** 신규/월드 서피스 셰이더는 **Slang(`slangc`)**, 패스 독립형 Compute/LUT/PostFX `StoneAge` `.glsl` 셰이더는 **`glslangValidator`**로 병행 컴파일해 동일한 `spirq` 리플렉션 검증을 통과시킵니다.
 - **Pure-Rust Hybrid Audio (`ADR-003`):** `kira`/`cpal` 3D 믹서 + 실음원 Foley 레이어 & SuperCollider `.scd` NRT 합성 레이어.
 - **확장성 & 런타임 핫스왑 (`ADR-009`):** 고정 8페이즈 `SimPlugin`/`SimSchedule`, `BehaviorRegistry` 전략 교체, 선언형 `RenderFeature` 노드, 세대 캐시형 `TuningParam<T>`로 `dlopen` 없이도 안전하게 런타임 변경을 지원합니다.
 - **스트리밍 캐시 · 4-Lane 로딩 · 무튀김 LOD (`ADR-010`):** `L3 Disk CAS` ↔ `L2 Epoch 취소/예측 큐` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`, 4-Lane 비동기 로딩(바닥 안전 락), `SSE ±10%` + `STBN` 디더 크로스페이드 + `CDLOD` + `HLOD`/Octahedral Impostor.
-- **진화형 NPC AI (`StoneAge @ 86d8e2d7` 6대 서브시스템):** `AgentDna`, `NeuralMemoryGraph`(8대 `AffectDrive` + `LTP`), `SelfMonitor`(원심 복사 피드백), `VolitionEvaluator`(자발적 거절/설명), 5중 융합 유틸리티 + `PlayPattern` + `Wardrobe` AI, `NpcMind` + `StoryletDirector` + 무대사 `Somatic` 계층.
+- **진화형 NPC AI (`StoneAge` 범용 코어, 라이프심 로직 제외):** `AgentDna`, `NeuralMemoryGraph`(8대 `AffectDrive` + `LTP`), `SelfMonitor`(원심 복사 피드백), `VolitionEvaluator`(자발적 거절/설명), 5중 융합 유틸리티 + `PlayPattern`, `NpcMind` + `StoryletDirector` + 무대사 `Somatic` 계층. (`wardrobe` 등 게임 특화 요소는 Phase 9-A에서 제거/범용화)
 - **AI 자가 플레이 · 감각/재미 · 시간 여행 디버깅 (`ADR-011`):** Black-Box `FlightRecorder` + `replay-debug` 1틱 Diff, `TemporalFilmstrip`(`3×4` 시트 PNG + 2D `EntityId` BBox JSON), `ImpactSync`/`LocomotionFeel`(`foot_skate`), `PersonaPlaytestBot` & `FunProxyReport`(Action Entropy, Tension Wave, 불합리함 검출).
 - **에셋 레이어 오버레이 (`ADR-012`):** `asset_layer.json` 기반 무복사 `[game, engine]` 오버레이 마운트, `allowed_overrides` 허용 목록 검증, 배포 시점 `PakBuilder::build_from_vfs` 병합, `blender_addon_v2/asset_layer.py` 소유 레이어 내부 익스포트 격리.
 - **폐루프 프로시저럴 오디오 (`ADR-013`):** `supercollider-mcp`(Stage 0 오디션) → SuperCollider NRT(`SC_OUT_WAV`/`SC_PARAMS_JSON`) → Python 음향 감사(`dsp_core.py`) → `.scd` 근본 수정 → 레벨 보존형 `polish_audio` → Rust `cook-audio`(믹싱/LUFS/OGG/`.bank`) → 사후 코덱 감사(`audit_audio.py`).
+- **범용 프레임워크 분리 & 프로덕션 런타임 파이프라인 (`ADR-014`):** 특정 게임 전용 로직(라이프심/고유 전투 공식)의 엔진 유입을 차단하고, Layer 1 고정 틱 결정론 스켈레탈 애니메이션(`sim_kits::anim`), 분리형 공유/리타게팅 `.gltf` 애니메이션 클립(+단일 파일 겸용) 및 Blender 계층 익스포트, `.scene`/`.model`/`.matinst`/`.fx`/`.scenario` 런타임 로더를 구축합니다.
 
 ## 문서
 
-- [아키텍처 설계서 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 이중 닫힌 루프, 6대 핵심 불변식, **ADR-001~013**, 엔진 9-크레이트(+ `game_next`) 토폴로지, 리소스 제작 3원화 & 웹 `Data Atlas`, 런타임 플러그인/스트리밍 LOD/진화형 NPC AI/AI 자가 검증/에셋 레이어 오버레이/폐루프 오디오 규약
-- [상세 구현 계획서 (`docs/IMPLEMENTATION_PLAN.md`)](docs/IMPLEMENTATION_PLAN.md) — Core MVP 5대 축, Phase 0-A ~ Phase 6 작업 항목(조기 Auto-Cook 핫리로드 & `Data Atlas` 반영), 자동화 완료 검증 게이트
+- [아키텍처 설계서 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — 이중 닫힌 루프, 6대 핵심 불변식, **ADR-001~014**, 엔진 9-크레이트(+ `game_next`) 토폴로지, `Hybrid G-Buffer Deferred + Indirect + Bindless` 렌더링 표준, 범용 프레임워크 분리 규약(`ADR-014`)
+- [상세 구현 계획서 (`docs/IMPLEMENTATION_PLAN.md`)](docs/IMPLEMENTATION_PLAN.md) — Core MVP 5대 축, Phase 0~6 기반 감사표, **Phase 7~10 프로덕션 런타임 · 범용 프레임워크 세부 구현 계획 (게임 제작 돌입 게이트)**
 
-## 현재 워크스페이스 구조 (Phase 6 완료 — 전체 로드맵 완수)
+## 현재 워크스페이스 구조 (Phase 0~6 코어·파이프라인 기반 완료 → Phase 7~10 프로덕션 런타임 & 범용 프레임워크 로드맵 수립)
 
 ```text
 ubuntunux-engine/

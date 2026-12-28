@@ -1,6 +1,6 @@
-# ubuntunux-engine 아키텍처 설계서 (v2.3)
+# ubuntunux-engine 아키텍처 설계서 (v2.5)
 
-본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(**ADR-001 ~ ADR-013**), **엔진 9개 도메인 크레이트 + 차기작 `game_next` 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, **런타임 플러그인/전략 핫스왑**, **3계층 스트리밍 캐시 · 4-Lane 로딩 · 무튀김(Zero-Pop) LOD**, **`StoneAge` 진화형 NPC AI 6대 서브시스템**, **AI 자가 플레이 · 감각/재미 텔레메트리 · 시간 여행 디버깅(`ADR-011`)**, **에셋 레이어 오버레이(`ADR-012`)**, **폐루프 프로시저럴 오디오 파이프라인(`ADR-013`)**을 정의합니다.
+본 문서는 `ubuntunux-engine`의 핵심 설계 원칙, 확정된 아키텍처 의사결정(**ADR-001 ~ ADR-014**), **엔진 9개 도메인 크레이트 + 차기작 `game_next` 4계층 토폴로지**, **리소스 제작 3원화 & 웹 브라우저 데이터 시각화(`Data Atlas`)**, **Vulkan 1.3 `Hybrid G-Buffer Deferred + GPU-Driven Indirect + Bindless` 렌더링 파이프라인**, **런타임 플러그인/전략 핫스왑**, **3계층 스트리밍 캐시 · 4-Lane 로딩 · 무튀김(Zero-Pop) LOD**, **`StoneAge` 범용 AI/전술 프레임워크**, **AI 자가 플레이 · 감각/재미 텔레메트리 · 시간 여행 디버깅(`ADR-011`)**, **에셋 레이어 오버레이(`ADR-012`)**, **폐루프 프로시저럴 오디오 파이프라인(`ADR-013`)**, **범용 프레임워크 분리 & 프로덕션 런타임 파이프라인(`ADR-014`)**을 정의합니다.
 
 > **핵심 설계 대원칙: 이중 닫힌 루프 (Dual Closed-Loop)**
 > AI 에이전트가 코드와 에셋을 감으로 통째로 생성하지 않고, **① 리소스 제작·쿠킹·시각화 루프(`engine_cli mcp-asset` + `Data Atlas`)**와 **② 결정론적 시뮬레이션·렌더링 실행 루프(`engine_runtime::bridge` + Zero-Step Auto-Cook Watcher)** 양쪽 모두에서 **정량 검증 수치(JSON) + 시각/청각 지표 + Dry-run/롤백 안전장치**를 즉시 돌려받도록 설계합니다.
@@ -13,8 +13,13 @@
 
 | 업스트림 저장소 | 감사 일자 | 기준선 커밋 SHA (로컬/원격 일치) | Rust 소스 규모 |
 | :--- | :---: | :--- | :---: |
-| `RustEngine3D` | `2026-12-27` | `33629d9` (`aa6dab0` 이후 오디오/바다/동굴 갱신) | `68,221 LOC` |
-| `StoneAge` | `2026-12-27` | `510c9432` (`51fce9f0` · `757dbecf` 이후 오디오/바다/동굴 갱신) | `175,658 LOC` |
+| `RustEngine3D` | `2026-12-28` | `33629d9` (`33629d9c06af09763d7e525ba375a3b62f669b32`) | `67,081 LOC` (`src/`) |
+| `StoneAge` | `2026-12-28` | `d2b7a9ab` (`d2b7a9abd659ca384889d5dbe1626f1ff50e2600`, `510c9432` 이후 오디오/모달/크리틱 고도화) | `175,566 LOC` (`src/`) |
+
+**프로덕션 전환 재감사 메모 (`2026-12-28`, Phase 0~6 기반 vs Phase 7~10 런타임 완성):**
+- Phase 0~6에서 결정론 커널(`core_*`, `sim_world`), VFS/UBPK/레이어 오버레이(`ADR-012`), 텍스처/오디오/셰이더 쿠커(`ADR-013`), `Data Atlas`/`studio_web`, `deploy.py` 및 트레이서 불릿 오프스크린 렌더러를 구축 완료했습니다.
+- 다만 Phase 3~5의 일부 렌더링/애니메이션/물리/오디오/디바이스 항목은 **선언형 토폴로지·CPU 수학 유틸·CLI 스모크 스캐폴드** 상태입니다. 또한 초기 문서의 `Clustered Forward+` 단독안은 화면 공간 GI(`GTAO`/`SSR`/`SSGI`), 디퍼드 데칼, 다수 동적 광원 측면에서 `RustEngine3D`의 검증된 G-Buffer 자산과 충돌하므로 **`Hybrid G-Buffer Deferred (4-MRT + Reversed-Z + Camera-Relative) + Hi-Z GPU-Driven Indirect Draw + Bindless + Forward Translucent`**으로 공식 개정합니다.
+- Phase 7~10에서는 **특정 게임 로직(라이프심·종족 하드코딩·고유 전투 공식)을 철저히 배제한 엔진 및 범용 `sim_kits` 프레임워크**만 이식·현대화하고, Blender 분리형 공유 애니메이션 익스포터 및 `.scene`/`.model` 런타임 로더를 완성하여 즉시 본편 게임 제작에 돌입할 수 있는 상태를 달성합니다.
 
 **리소스 레이어 서브시스템 재감사 메모 (`2026-12-27`):**
 - `StoneAge`/`RustEngine3D`는 개발·deploy 시 `RustEngine3D/engine_resources`를 `resources/engine_resources`(410개 파일 git 추적)로 `mtime` 기준 복사하고 `resources.txt` 기반 게임 우선 오버라이드, 엔진→게임 텍스처 쿠킹, `HashMap` 기반 셰이더 컴파일을 수행함을 확인.
@@ -55,7 +60,7 @@ flowchart TD
     subgraph Runtime["9-Crate Engine Workspace + game_next (Native-First)"]
         SIM["Layer 1: Hybrid SimWorld & sim_kits\n(ECS + Typed Resources + FlightRecorder + Persona Bots)"]
         PKT["RenderFramePacket (2-Frame Ring, CPU Camera-Relative)"]
-        REND["Layer 2: engine_render\n(Vulkan 1.3, Hi-Z + Clustered Forward+, Filmstrip/AOV/2D BBox)"]
+        REND["Layer 2: engine_render\n(Vulkan 1.3, Hi-Z Indirect + Bindless G-Buffer Deferred, GTAO/SSR/SSGI, Filmstrip/AOV/2D BBox)"]
         RT["Layer 2: engine_runtime\n(winit, Async VFS/rustls, kira/cpal, QUIC Net Adapter, Bridge)"]
         STUDIO["studio_web (Phase 6: Live WebSocket Sliders & A/B Evals)"]
     end
@@ -117,9 +122,9 @@ flowchart TD
    - 모든 프로토콜 타입은 `core_schema`에 배치하고 `schemars::JsonSchema`를 파생하여, `engine_cli dump-schemas`로 JSON Schema를 단일 진실 원천(Single Source of Truth)에서 자동 생성합니다.
 
 5. **Declarative RenderGraph & Universal SPIR-V Reflection (Slang-First Surface + Legacy Compute/PostFX GLSL)**
-   - `engine_render`는 오직 **SPIR-V 바이너리와 `spirq` 리플렉션 메타데이터**만 소비하며, Vulkan 1.3(`DynamicRendering`, `Synchronization2`, Bindless)으로 동작합니다.
-   - **월드 서피스 셰이더(PBR Static/Skinned, Landscape, Grass, Face, FX 등 6~8종) 및 모든 신규 셰이더는 Slang(`*.slang` → `slangc`)**으로 작성하여 `Clustered Forward+` · `Camera-Relative` · `Bindless` 공통 규약을 만족시킵니다. (기존 G-Buffer MRT 기반 표면 GLSL은 수식/BRDF/트라이플래너만 이식)
-   - **패스 독립형 Compute / LUT / Post-FX GLSL(`Precomputed Atmosphere` LUT, `FFT Ocean`, `16-bit Pixel Art`, `ToneMapping`, `DoF`, `Font` 등)은 `glslangValidator` → SPIR-V로 무수정 병행 흡수**합니다.
+   - `engine_render`는 오직 **SPIR-V 바이너리와 `spirq` 리플렉션 메타데이터**만 소비하며, Vulkan 1.3(`DynamicRendering`, `Synchronization2`, `GPU-Driven Indirect Draw`, 전역 `Set 0 Bindless`) 기반 **`Hybrid G-Buffer Deferred + Forward Translucent`**으로 동작합니다.
+   - **G-Buffer/반투명 월드 서피스 셰이더(Static/Skinned, Landscape, Grass, Face, FX 등) 및 모든 신규 셰이더는 Slang(`*.slang` → `slangc`)**으로 작성하여 4-MRT G-Buffer · `Camera-Relative` · `Bindless` 공통 규약을 만족시킵니다. (레거시 `VkRenderPass`/`VkFramebuffer` 껍데기는 폐기하고 BRDF/트라이플래너/오버레이 수식만 이식)
+   - **패스 독립형 Compute / 라이팅 / LUT / Post-FX GLSL(`Hi-Z Cull`, `GTAO`, `SSR`, `SSGI`, `Deferred Composite`, `Precomputed Atmosphere` LUT, `FFT Ocean`, `Froxel Fog`, `Bloom`, `TAA`, `16-bit Pixel Art`, `ToneMapping`, `DoF`, `Font`)은 `glslangValidator` → SPIR-V로 병행 흡수**합니다.
    - `spirq`가 PushConstant `128B` 초과, `mat3` 16B 정렬 불일치, 바인딩 불일치를 쿠킹 시점에 원천 차단합니다.
 
 6. **Small-File (`≤ 600 LOC`) & Cohesive 9-Crate (+ `game_next`) 4-Layer DAG**
@@ -128,23 +133,24 @@ flowchart TD
 
 ---
 
-## 3. 확정 아키텍처 의사결정 기록 (ADR-001 ~ ADR-013)
+## 3. 확정 아키텍처 의사결정 기록 (ADR-001 ~ ADR-014)
 
 | ID | 주제 | 결정 사항 | 근거 및 영향 |
 | :--- | :--- | :--- | :--- |
 | **ADR-001** | 레포지토리 분리 & 픽스처 마운트 | 독립 Git 레포 `/mnt/Workspace/ubuntunux-engine`에서 개발하고, `/mnt/Workspace/StoneAge/resources`는 **읽기 전용 입력 픽스처**로만 참조 | `StoneAge` 프로덕션 안정성을 전혀 훼손하지 않으면서 실전 3D/오디오/셰이더 에셋을 첫날부터 회귀/교차 검증에 활용 |
-| **ADR-002** | 셰이더 프론트엔드 (개정) | **SPIR-V 단일 백엔드 + Slang-First(서피스/신규) · 기존 Compute/LUT/PostFX GLSL 병행 인제스트** (`*.slang` → `slangc`, 패스 독립 `*.glsl` → `glslangValidator`, 공통 `spirq` 리플렉션 검증) | G-Buffer MRT 기반 표면 GLSL과 `Clustered Forward+` 간 구조 충돌을 피하면서도, 대기·바다·픽셀아트·폰트·후처리 GLSL 자산은 재작성 지연 없이 즉시 재사용 |
-| **ADR-003** | 오디오 런타임 & 파이프라인 | **순수 Rust 오디오 스택(`kira` / `cpal` 3D 믹서)** + **하이브리드 레이어 `.bank`(실음원 Foley + SuperCollider `.scd` NRT 합성)** | 외부 `SDL2_mixer` DLL 제거, 크로스 플랫폼/헤드리스 단순화, 순수 합성음의 이질감을 실음원 트랜지언트 레이어로 보완 |
+| **ADR-002** | 셰이더 프론트엔드 (v2.4 개정) | **SPIR-V 단일 백엔드 + Slang-First(G-Buffer/반투명 서피스 및 신규, `slangc`) · Compute/라이팅/LUT/PostFX GLSL(`glslangValidator`) 병행 인제스트** + 공통 `spirq` 리플렉션 검증 | `Hybrid G-Buffer Deferred + Bindless` 서피스 규약을 Slang으로 통일하면서도 `RustEngine3D`의 검증된 라이팅·`GTAO`/`SSR`/`SSGI`·대기·바다·후처리 GLSL 수식을 재작성 지연 없이 즉시 흡수 |
+| **ADR-003** | 오디오 런타임 & 파이프라인 | **순수 Rust 오디오 스택(`cpal` 출력 + 락프리 SPSC 링 + `vorbis_rs` 3D 믹서)** + **하이브리드 레이어 `.bank`(실음원 Foley + SuperCollider `.scd` NRT 합성)** | 외부 `SDL2_mixer` DLL 제거, 크로스 플랫폼/헤드리스 단순화, 순수 합성음의 이질감을 실음원 트랜지언트 레이어로 보완 |
 | **ADR-004** | `SimWorld` 스토리지 기반 | **`hecs` (`0.11`) + `slotmap` (`1.1`) + `ComponentRegistry`** 래핑 구조 | `EntityTable`(정규화된 오름차순 슬롯 순회)과 `BTreeMap` 기반 `ComponentRegistry`로 `Clone`, `dry_run`, 원클릭 롤백, 바이트 단위 동일 `BLAKE3` 상태 해시 보장 |
 | **ADR-005** | 구현 및 협업 프로세스 | **AI 주도 구현·자동 검증 + 마일스톤 아키텍처 브리핑 & 리뷰** | 보일러플레이트/배관/테스트 작성 속도를 극대화하되, 매 단계 완료 시 핵심 계약·불변식·검증 결과를 브리핑하여 사용자의 아키텍처 장악력 유지 |
 | **ADR-006** | 리소스 제작 3원화 & 9-크레이트 통합 | **① Blender(`mesh`/`model`/`effect(fx)`/`game_scene`/`scenario`) · ② 스키마 텍스트 + 웹 브라우저 데이터 시각화(`Data Atlas`) · ③ 선언형 UI(`SlotMap` + Python 텍스처 스크립트)** 및 **9-크레이트 도메인 통합** | 3D·공간·타임라인은 Blender 시각 뷰포트에서 작업하고, 비공간 `game_data`/메타데이터는 Blender 없이 초고속 텍스트 편집 + 웹 시각화(`Data Atlas`)로 처리하여 개인 개발 이터레이션·퀄리티·AI 효율 극대화 |
 | **ADR-007** | 네이티브 우선 & 보안 스트리밍/업로드/멀티플레이 | **네이티브 Vulkan 1.3 (`ash`) 유지** + **`VirtualAssetIo`(`rustls` TLS 1.3 + `ed25519` 서명 매니페스트 + `BLAKE3` 청크 검증 + Data-Only 안전 디코더)** + **3rd-Party `quinn` QUIC/멀티플레이 경계(`(Tick, PlayerId, InputFrame)`)** | 브라우저(`WebGPU`/`wasm32`) 제약(캐시 용량·Bindless/RayQuery 손실·CORS/WebRTC TURN) 없이 더 강력한 보안과 런타임 다운로드·업로드·스트리밍 즉시 플레이·소규모 멀티플레이 달성 |
-| **ADR-008** | `Hybrid SimWorld` · 멀티스레딩 · 차세대 렌더 · 다장르 | **Hybrid SimWorld(`hecs` + `Typed Resources` + `SlotMap`)**, **3단 결정론 멀티스레딩(2-Frame Ring + `rayon` Gather-Apply + Async Transfer)**, **`Hi-Z Prepass + GPU-Driven Clustered Forward+` + Froxel Volumetrics**(+선택형 `3DGS`/`RayQuery`), **3계층 NPC AI**, **5장르(`RPG/FPS/RTS/2D/Flight`) 공통 규약** | 순수 ECS 과설계와 전통 G-Buffer 제약을 피하고, 대규모/비행 좌표 정밀도(`Camera-Relative`), 2D/반투명/스타일라이즈드 혼합, AI 업스케일러(Motion Vector/Jitter), 결정론 병렬성을 첫 셰이더/커널부터 보장 |
+| **ADR-008** | `Hybrid SimWorld` · 멀티스레딩 · `Hybrid G-Buffer Deferred` 렌더 · 다장르 (v2.4 개정) | **Hybrid SimWorld(`hecs` + `Typed Resources` + `SlotMap` + Sim/Cosmetic 분리)**, **3단 결정론 멀티스레딩(2-Frame Ring + `rayon` Gather-Apply + Dedicated Transfer Queue)**, **`Hi-Z GPU-Driven Indirect Draw + Bindless + 4-MRT G-Buffer Deferred (Reversed-Z, Camera-Relative) + Deferred Decal + Screen-Space GTAO/SSR/SSGI + Froxel Volumetrics + Forward Translucent`** (+ 선택형 `VK_KHR_ray_query`/`3DGS`), **3계층 범용 NPC AI**, **5장르(`RPG/FPS/RTS/2D/Flight`) 공통 규약** | `GTAO`/`SSR`/`SSGI`/`TAA`/디퍼드 데칼/다수 동적 광원에서 중복 지오메트리·오버드로우와 셰이더 VGPR 폭증을 없애고, UE5급 현대적 G-Buffer 디퍼드 위에 Indirect/Bindless·`Camera-Relative`·2D/반투명 예외 경로를 깔끔히 결합 |
 | **ADR-009** | 확장성 & 런타임 동적 재구성 | **고정 페이즈 `SimPlugin`/`SimSchedule` + `BehaviorRegistry` 전략 핫스왑 + `RenderFeature` 선언형 그래프 노드 + 세대 캐시형 `TuningParam<T>`** (`dlopen` `.dll`/`.so` 핫로드 미채택) | Rust ABI 불안정·`TypeId` 붕괴·`unsafe` 위반·Data-Only 보안 침해 없이 런타임 시스템 ON/OFF, 이동/카메라/AI 전략 교체, 패스 재컴파일, 파라미터·SPIR-V 즉시 핫리로드 달성 |
 | **ADR-010** | 스트리밍 캐시 · 로딩 · 무튀김 LOD | **3계층 스트리밍 캐시(`L3 Disk CAS` ↔ `L2 RAM Epoch Queue` ↔ `L1 gpu-allocator VRAM + Mip-Tail-First DDS`) + 4-Lane 로딩 스레드 + 무튀김 LOD(`SSE ±10%` 히스테리시스 + `STBN` 디더 크로스페이드 + `CDLOD` 모핑 + `meshopt` `LOD0..3`/`HLOD`/Octahedral Impostor)** | 다운로드 스트리밍 기반 오픈월드에서 프레임 드랍(`0ms`), 대역폭/OOM 폭주, 지형 낙하, LOD 팝핑·경계 깜빡임 원천 차단 |
 | **ADR-011** | AI 자가 플레이 · 감각/재미 검증 · 시간 여행 디버깅 | **Black-Box `FlightRecorder` + `replay-debug` 1틱 시간 여행 Diff + `TemporalFilmstrip`(`3×4` 연속 타일 PNG & 2D `EntityId` BBox JSON) + `Game-Feel Telemetry`(`ImpactSync ±16~33ms`, `foot_skate`) + `PersonaPlaytestBot`(`Action Entropy`, `Tension Wave`, 불합리함 검출)** | 정적 검증과 단일 스크린샷의 한계를 넘어 멀티모달 AI가 타이밍·손맛·페이싱·복잡 버그의 인과관계를 스스로 판독·디버깅·튜닝하도록 Phase 0-B~2부터 조기 내장 |
 | **ADR-012** | 에셋 레이어 오버레이 & 레이어 고정 Blender 익스포트 | **`asset_layer.json` 선언 기반 무복사 오버레이 스택(`game → engine` DFS 우선순위) + `allowed_overrides` 허용 목록 + 배포 시점 `PakBuilder::build_from_vfs` 병합 + `blender_addon_v2/asset_layer.py` 소유 레이어 내부 익스포트 격리** | `StoneAge`식 `engine_resources` 파일 복사·git 중복 추적·`mtime` 왜곡·런타임 쿠킹을 제거하고, 엔진/게임이 각자 `assets_src/`와 `assets/`를 독립 관리·익스포트하며 충돌 없이 합성 |
 | **ADR-013** | 폐루프 프로시저럴 오디오 파이프라인 | **`Stage 0(supercollider-mcp 오디션) → Stage 1(SC NRT: SC_OUT_WAV/SC_PARAMS_JSON) → Stage 2(Python Acoustic Critic) → Stage 3(.scd 전용 수정) → Stage 4a(Python 레벨 보존 polish_audio) → Rust cook-audio(믹싱/LUFS/OGG/.bank) → Stage 4b(사후 코덱 감사) → 레이어 원자적 커밋`** | 음색/공명 결함(metallic ringing 등)을 후처리로 감추지 않고 `.scd` 단일 진실 원천에서 근본 수정하며, `supercollider-mcp`는 프로토타이핑 전용으로 격리하고 최종 LUFS/OGG/.bank 생성은 결정론적 Rust 쿠커가 담당 |
+| **ADR-014** | 범용 프레임워크 분리 & 프로덕션 런타임 파이프라인 | **3계층 엄격 분리(엔진 코어 / 장르 불변 `sim_kits` / 호스트 게임 도메인 — `StoneAge` 라이프심/종족 하드코딩 배제)**, **Layer 1 고정 틱 결정론 스켈레탈 애니메이션(`sim_kits::anim`)**, **분리형 공유/리타게팅 `.gltf` 애니메이션 클립(+단일 파일 내장 겸용) & Blender 계층 추출(`blender_addon_v2`)**, **`.scene`/`.model`/`.matinst`/`.fx`/`.scenario` 런타임 로더** | 특정 게임(`StoneAge`/`GoldenHammer`) 규칙이 엔진을 오염시키지 않게 하고, 코드 하드코딩 없이 Blender/SC/텍스트 에셋만으로 즉시 게임 제작에 돌입 가능한 재사용 프레임워크 확립 |
 
 ---
 
@@ -263,11 +269,11 @@ ubuntunux-engine/
 
 ---
 
-## 7. SPIR-V 셰이더 파이프라인 규격 (`ADR-002` 개정)
+## 7. SPIR-V 셰이더 파이프라인 규격 (`ADR-002` v2.4 개정)
 
 - **단일 백엔드:** `engine_render`는 `.spirv`와 `spirq` 리플렉션 JSON만 읽습니다.
-- **Slang-First (`shaders/slang/`):** 모든 신규 셰이더와 **`Clustered Forward+` / `Camera-Relative` / `Bindless` 기반 월드 서피스 셰이더**(PBR Static/Skinned, Landscape, Grass, Face, Stylized FX 등)는 `*.slang` → `slangc -target spirv -profile spirv_1_5 -matrix-layout-column-major` → `.spirv` + `spirq` 리플렉션 검증으로 작성합니다.
-- **패스 독립 GLSL 병행 (`shaders/glsl/`):** 기존 G-Buffer MRT에 묶이지 않은 **`StoneAge`의 Compute / LUT / Post-FX GLSL**(`Precomputed Atmosphere` LUT, `FFT Ocean` 스펙트럼/IFFT, `16-bit Pixel Art`, `ToneMapping`, `DoF`, `Font`)은 `glslangValidator -V` → `.spirv` + 동일한 `spirq` 리플렉션 검증으로 즉시 재사용합니다. (기존 G-Buffer MRT 표면 GLSL은 수식/BRDF/트라이플래너 로직만 Slang으로 이식)
+- **Slang-First (`shaders/slang/`):** 모든 신규 셰이더와 **`Hybrid G-Buffer Deferred` / `Forward Translucent` / `Camera-Relative` / `Bindless` 기반 월드 서피스 셰이더**(G-Buffer Static/Skinned, Landscape, Grass, Face, Stylized FX, Sprite2D 등)는 `*.slang` → `slangc -target spirv -profile spirv_1_5 -matrix-layout-column-major` → `.spirv` + `spirq` 리플렉션 검증으로 작성합니다.
+- **패스 독립 Compute · 라이팅 · Post-FX GLSL 병행 (`shaders/glsl/`):** 레거시 `VkRenderPass`에 묶이지 않은 **`RustEngine3D`의 Compute / 라이팅 / LUT / Post-FX GLSL**(`Hi-Z Cull`, `GTAO Bent Normal`, `SSR`, `SSGI`, `Tiled/Clustered Deferred Lighting Composite`, `Precomputed Atmosphere` LUT, `FFT Ocean`, `Froxel Fog`, `Bloom`, `TAA`, `16-bit Pixel Art`, `ToneMapping`, `DoF`, `Font`)은 `glslangValidator -V` → `.spirv` + 동일한 `spirq` 리플렉션 검증으로 병행 이식·컴파일합니다.
 - **공통 쿠킹 불변식:** PushConstant 블록 크기 `≤ 128 bytes`, `mat3` 16B 정렬 경계, 디스크립터 바인딩 테이블 정합성 자동 검사.
 - **환경 검증 (`Phase 0-B` 적용 완료):** `glslangValidator 14.3.0`(Vulkan SDK `1.3.290.0`)과 고정 버전 `slangc v2026.24.2`를 설치 완료했으며, `engine_pipeline::cook_shd`가 `SLANGC`/`GLSLANG_VALIDATOR` 환경 변수·`PATH`·로컬 설치 경로를 자동 탐색하고 `spirq 1.3.0` 리플렉션으로 검증합니다.
 
@@ -299,10 +305,46 @@ ubuntunux-engine/
   - **서버 권한 + 클라이언트 예측/롤백(FPS/RPG/협동) 및 동일 타겟 리플레이:** 기본 `f32` `SimWorld` + `WorldSnapshot` + `BLAKE3` 검증으로 즉시 동작.
   - **크로스 아키텍처(`x86_64 ↔ ARM64`) 순수 입력 락스텝(RTS):** FMA/초월함수 1-ULP 편차를 막기 위해 `rapier3d` `enhanced-determinism` 및 엄격한 IEEE-754/소프트 수학 규약을 추가 활성화해야 합니다.
 
-### 8.4 현대적 렌더링 파이프라인 · 차세대 패스 · 3계층 NPC AI
-- **메인 렌더링 축:** 무거운 전통 G-Buffer 대신 **`Depth/Thin Prepass (Hi-Z) + GPU-Driven Indirect Culling + Clustered Forward+`** 채택 (다수 동적 라이트 + PBR/카툰/반투명/2D/볼류메트릭 유연 혼합).
-- **지형 & 라이팅:** `HeightField`는 **`Hole Mask`(동굴 입구)** + `O(1)` 베이스 지형/물리용으로만 쓰고 3D 절벽/동굴 메쉬 BVH를 결합. 정적 큐브맵 단독 의존을 넘어 실시간 대기 스카이 프로브 + **경량 Diffuse Irradiance Probe Grid(DDGI-lite) / GTAO Bent Normal** (+ 선택형 `VK_KHR_ray_query`).
-- **차세대 패스 & AI 업스케일러:** **3D Froxel Volumetric Fog/Clouds/God-Rays**를 Phase 3 표준 패스로 도입하고, **3D Gaussian Splatting (`GaussianSplatPass`)**은 깊이 버퍼를 공유하는 선택형 RenderGraph 노드로만 분리합니다. 향후 DLSS/FSR/XeSS 연동을 위해 **Motion Vector(`prev_world_matrix`) + Reversed-Z Depth + Halton Jitter** 출력을 기본 규약으로 고정합니다.
+### 8.4 현대적 렌더링 파이프라인 (`Hybrid G-Buffer Deferred + Indirect + Bindless`) · 차세대 패스 · 3계층 NPC AI
+
+```mermaid
+flowchart LR
+    subgraph InternalRes["InternalRenderExtent (0.5x~1.0x + Negative Mip Bias)"]
+        Cull["Hi-Z Cull Compute\n(vkCmdDrawIndexedIndirectCount)"] --> GBuf["G-Buffer Base Pass (4-MRT, Slang, Bindless Set 0)\nStandard/Skinned/Triplanar/CDLOD/Foliage/Face/Stamp"]
+        GBuf --> Decal["Deferred Decal Pass\n(표면 속성 덮어쓰기)"]
+        Shadow["Camera-Relative CSM / DPSM\n+ Contact Shadows"] --> Light["Tiled/Clustered Deferred Lighting\n(5 ShadingModelId + GTAO/SSR/SSGI + Dynamic IBL)"]
+        Decal --> Light
+        IBL["Dynamic Cubemap LightProbe\n(Convolve/Prefilter/Blend)"] --> Light
+        SSGI["GTAO BentNormal / SSR / SSGI\n(optional VK_KHR_ray_query & DDGI-lite)"] --> Light
+        Light --> Sky["Bruneton Atmosphere Sky\n(Compute 6-LUT + Aerial Perspective)"]
+        Sky --> Fog["Clustered 3D Froxel Fog"]
+        Fog --> Trans["Forward Translucent Pass\n(Compute FFT Ocean/Water/Waterfall, Stylized FX, GPU Particles)"]
+        Trans --> PostIn["Internal Post-FX\n(Velocity Motion Blur + Physical Bokeh DoF)"]
+    end
+    PostIn --> Up["TAAU + HDR-Safe AMD RCAS\n(RenderUpscaler trait: FSR/XeSS/DLSS)"]
+    subgraph DisplayRes["DisplayOutputExtent (1.0x Native)"]
+        Up --> FinalPost["CoD Dual-Filter Bloom / God-Rays / Auto-Exposure\nAgX & ACES ToneMap / 32^3 LUT / Outline / 16-Bit Retro"]
+        FinalPost --> UI["Native UI (swash Font) / Sprite2D / DebugWire\n& Live 2D/2DArray/3D/Cube AOV Inspector"]
+    end
+```
+
+- **메인 렌더링 축 (`v2.5` — `StoneAge`/`RustEngine3D` 100% 패리티 + 차세대 확장):** UE5 등 현대적 엔진 표준과 동일하게 **Vulkan 1.3 `DynamicRendering` + `Synchronization2` 기반 `Hybrid G-Buffer Deferred`**를 채택하고, 레거시 `VkRenderPass`/`VkFramebuffer` 폭발·드로우별 개별 DescriptorSet·셰이더별 Rust 보일러플레이트 매크로(`impl_push_constant_with_base!`)를 전면 제거합니다.
+  - **이중 해상도 `RenderGraph` (`InternalRenderExtent` ↔ `DisplayOutputExtent`):** `Phase 7-A`부터 내부 3D 렌더 해상도(`0.5x~1.0x`, Halton Jitter + Negative Mip Bias)와 출력 디스플레이 해상도(`1.0x`, UI/한글 폰트 블러 0%)를 분리하여 **`TAAU` + AMD `FidelityFX RCAS`** 및 **`RenderUpscaler` 플러그인 트레이트(`FSR 2/3` / `XeSS` / `DLSS`)**를 기본 수용합니다.
+  - **GPU-Driven Indirect Draw:** 통합/아레나 VB·IB + `InstanceData` SSBO + Reversed-Z `Hi-Z` 피라미드 + `hiz_cull.comp` 프러스텀/오클루전 컬링 → `vkCmdDrawIndexedIndirectCount`(미지원 시 `vkCmdDrawIndexedIndirect` 폴백).
+  - **전역 `Set 0` Bindless & 데이터 드리븐 `MaterialData` SSBO:** Camera/Frame UBO, Instance SSBO, **임의 크기 `MaterialData` SSBO(128B PushConstant 한계 돌파)**, Current & Previous Bone Palette SSBO, Tiled/Clustered Light SSBO, Bindless `Sampler2D[]` + Mip Bias Samplers.
+  - **컴팩트 4-MRT G-Buffer + Reversed-Z Depth (`near=1.0`, `far=0.0`):**
+    - `RT0` (`SceneAlbedo`): BaseColor RGB + 압축 Emissive
+    - `RT1` (`SceneMaterial`): Roughness, Metallic, Octahedral Vertex Normal
+    - `RT2` (`SceneNormal`): World Normal + `ShadingModelId`(`DefaultLit`, `Subsurface/Face`, `Foliage`, `Stylized/Toon`, `Unlit`)
+    - `RT3` (`SceneVelocity`, `RG16F`): CPU `f64` Camera-Relative 차분 + 이전 프레임 본/바람 변위 기반 정밀 2D 모션 벡터
+    - `SceneDepth` (`D32_SFLOAT`): Reversed-Z 깊이
+- **디퍼드 데칼 · 화면 공간 GI 우선 · 동적 IBL · 하드웨어 RT 선택 슬롯:**
+  - `Deferred Decal`로 충격 흔적/장판 예고/오염을 조명 전 G-Buffer에 직접 투사합니다.
+  - `RustEngine3D`의 **화면 공간 스택(`GTAO + Bent Normal`, 시간축 `Hi-Z SSR`, `SSGI`) + 시분할 동적 큐브맵 `LightProbe`(컨볼루션/프리필터/블렌드)**를 순수 Compute 패스로 우선 완성하고, `VK_KHR_ray_query` 하드웨어 RT 및 월드 공간 `DDGI-lite` 프로브는 `RenderFeature` 선택 확장 슬롯으로 유지합니다.
+- **환경 · 바다/물 · 반투명 · 2D 예외 경로:**
+  - Compute **Bruneton `Precomputed Atmosphere`(6종 LUT + 태양/달/별/구름 스카이 돔 + Aerial Perspective)**, 클러스터 로컬 광원 산란 통합 **3D `Froxel Volumetric Fog`**, Shared-Memory Compute **`FFT Ocean` + 통합 `water_surface.slang`(바다·호수·강·폭포·동굴 수면 굴절/흡수/SSS/포말/빗방울 파문)**, `CosmeticWorld` GPU Compute 파티클/리본 트레일(`vkCmdDrawIndirect`, Sim `BLAKE3` 오염 0%)을 `RenderFeature`로 연결합니다.
+  - 순수 2D 게임은 G-Buffer 노드를 비활성화해 `RenderGraph`가 자동 컬링(`0ms`)합니다.
+- **모듈형 시네마틱/아티스틱 Post-FX:** `render_final.frag`(874줄 단일 패스)를 독립 토글 가능한 Compute `RenderFeature` 체인(**`TAAU + RCAS`**, **타일 최대 속도 `Velocity Motion Blur`**, **5-tap 오토포커스 + 12-tap Vogel 보케 `DoF`**, **Karis + CoD Dual-Filter 5-Mip Tent `Bloom`**, **태양/달 방사형 `God-Rays`**, **낮/동굴/밤 보정 로그 루마 `Auto-Exposure`**, **`AgX Punchy` & `ACES Filmic` 듀얼 톤매퍼**, **`32³` 3D Color Grading LUT**, **Vignette**, **Sobel `Stylized Ink Outline`**, **지터 보정 `16-Bit Retro Pixel-Art`**)으로 분해합니다.
 - **3계층 NPC AI:** ① 60Hz 결정론 반사(`UtilityBrain` + 초소형 `neural`), ② 1~5Hz 결정론 전술/서사(`NpcMind` + `StoryletDirector`/GOAP), ③ 오프라인 LLM 생성 + `SimWorld` 10만 틱 검증 후 정적 데이터화(선택형 로컬 소형 모델도 `SimWorld` 밖 비동기 `EngineCommand` 제안자로만 격리). 오브젝트는 **Smart Object Affordance 태그**로 상호작용 가능성을 선언합니다.
 
 ### 8.5 5대 장르(`RPG`, `FPS`, `RTS`, `2D Sprite`, `Flight Sim`) 공통 유연성 규약
@@ -310,6 +352,21 @@ ubuntunux-engine/
 2. **6-DoF 쿼터니언 회전 적분:** 피치 ±90° 수직 상승/360° 롤 기동에서 짐벌락 원천 차단.
 3. **`Camera-Relative Rendering` (Phase 0-B 첫 셰이더부터 필수):** `SimWorld::extract_render_packet` 단계에서 CPU가 정수 `ChunkCoord(i32×3)` 차이 또는 `f64`로 `(world_pos - camera_pos)`를 **먼저 계산한 뒤 `f32`로 변환**해 `RenderFramePacket`과 GPU 셰이더에 전달합니다 (`f32` 선변환 후 뺄셈 금지). 이를 통해 100km+ 대규모/비행 월드 좌표 떨림을 제거합니다.
 4. **2D / HD-2D 1급 지원:** `RenderFramePacket`에 **`SpriteBatch` / `TileChunk`**(Y-Sort, Z-Layer, 픽셀 스냅)와 직교 카메라(`orthographic_lh_reverse_z_vk`)를 기본 포함하고, `sim_kits` 내 `NavGrid` / `FlowField+Boids` / `Aerodynamics`는 장르별로 선택 조합합니다.
+
+### 8.6 `StoneAge` / `RustEngine3D` 그래픽스 파이프라인 100% 패리티 & 차세대 확장 매핑표 (`v2.5`)
+
+| 도메인 | `StoneAge` + `RustEngine3D` 원본 파이프라인 | `ubuntunux-engine` (`v2.5`) 이식 및 차세대 고도화 명세 | 단계 |
+| :--- | :--- | :--- | :---: |
+| **1. 컬링 & 가시성** | `depth_prepass.rs` + `generate_min_z.comp` + CPU 드로우 루프 | 통합 지오메트리 아레나 + `InstanceData` SSBO + Reversed-Z `Hi-Z` 피라미드 + **`hiz_cull.comp` GPU-Driven Indirect Draw(`vkCmdDrawIndexedIndirectCount`)** + **`STBN` 무튀김 LOD(`LOD0..3`/`HLOD`/Octahedral Impostor)** | `7-B` |
+| **2. 서피스 도메인 전체 (`StoneAge/src/render_pass/*`)** | ① `render_object.glsl`/`Standard.glsl`(+Unlit Emissive) ② `TriplanarBasic.glsl` ③ `render_landscape.glsl`(5레이어 Biplanar/Stochastic) ④ `VegetationShader.glsl`·`render_grass.glsl`(캔틸레버 바람) ⑤ `render_character_face.glsl`(분리형 표정 UV) ⑥ `render_stylized_fx.glsl`(절차적 화염/오라) ⑦ `render_cave_wall_mural.rs`(더티 스탬프 RT) | **Rust 보일러플레이트 0줄 데이터 드리븐 Slang 서피스 아키타입 + `MaterialData` SSBO(128B 한계 돌파) + 전역 `Set 0 Bindless`:** `gbuffer_standard`, `gbuffer_skinned`(65-bone), `gbuffer_triplanar`, `gbuffer_landscape_cdlod`(5레이어 Stochastic + **`CDLOD` 지오모핑 & `Hole Mask`**), `gbuffer_foliage_wind`(GPU 인스턴싱 + 이전 프레임 바람 `SceneVelocity`), `gbuffer_character_face`(`Subsurface`), `forward_stylized_fx`, 범용 `DynamicSurfaceStampFeature` | `7-B`, `7-D` |
+| **3. G-Buffer & 데칼** | 4-MRT + Reversed-Z `SceneDepth`, 레거시 `VkRenderPass` (데칼 없음) | VK1.3 **`DynamicRendering`(`LOAD_OP_CLEAR`)** + `L1VramPool` Transient 앨리어싱 + **신규 `Deferred Decal` 패스** | `7-A`~`7-C` |
+| **4. 그림자 (`CSM` + `DPSM`)** | 4-Cascade `CSM`(`2×2` PCF) + 최대 4개 포인트 `DPSM`(`2048×1024`) | **`Camera-Relative` 텍셀 스냅 안정화 4-Cascade `CSM`** + Indirect 컬링 다중 로컬 광원 **`DPSM`/Spot Atlas** + **Screen-Space Contact Shadows** (+ `VK_KHR_ray_query` 확장 슬롯) | `7-C` |
+| **5. AO · GI · 반사 · 동적 IBL · 라이팅** | `render_shadow_ao`(GTAO), `render_ssr`, `render_ssgi`, `RenderContext_LightProbe`(시분할 큐브맵 + `convolve`/`prefilter`/`blend`), `composite_gbuffer` | 전 과정 **Compute 승격**(`GTAO Bent Normal`, 시간축 `Hi-Z SSR`, `SSGI`, 동적 큐브맵 IBL) + **`Tiled / 3D-Clustered Deferred Lighting`**(수백 개 동적 광원, `ShadingModelId` 5종) + `DDGI-lite`/`VK_KHR_ray_query` 확장 슬롯 | `7-C` |
+| **6. 하늘 · 대기 · 볼류메트릭 포그** | Bruneton `precomputed_atmosphere/*`(6종 프래그먼트 LUT + 스카이 돔 + Aerial Perspective) + `volumetric_fog_inject/integrate.comp` | Bruneton 6종 LUT **Compute 베이커**(`studio_web` 실시간 파라미터 연동) + `Sky & Aerial Perspective` + **클러스터 로컬 광원 산란 통합 3D `Froxel Volumetric Fog`** | `7-D` |
+| **7. 바다(`FFT Ocean`) & 통합 물(`Water`)** | `fft_ocean/*`(스펙트럼/Slope Variance 3D LUT/IFFT/빗방울 파문/야코비안 폼) + `render_water`/`ocean_water_shading`(호수/강/**폭포**/동굴 수면) | Shared-Memory Compute **`FFT Ocean`(`fft_ocean.comp`)** + 바다·호수·강·폭포·동굴 물 단일 Slang **`water_surface.slang`**(굴절/Beer-Lambert 흡수/파도 마루 SSS/해안선 포말/SSR·IBL) | `7-D` |
+| **8. GPU 파티클 & 반투명 VFX** | `update_gpu_particle.comp` + `compute_gpu_particle_count.comp` + `render_particle.*` + `render_forward` | **`CosmeticWorld` 격리(Sim 해시 오염 0%)** + `particle_sim.comp` & **`vkCmdDrawIndirect` GPU 파티클/무기 리본 트레일**(소프트 깊이 페이드·깊이 충돌) | `9-B` |
+| **9. 업스케일러(`TAAU`+`RCAS`) & Post-FX** | `render_taa` + `render_motion_blur` + `render_final`(874줄 단일 패스: RCAS, DoF, Bloom, God-Rays, Auto-Exposure, AgX/ACES, 32³ LUT, Vignette, Sobel Outline, 16-Bit Retro) | **이중 해상도(`InternalRenderExtent` `0.5x~1.0x` ↔ `DisplayOutputExtent` `1.0x`)** + 모듈형 Compute `RenderFeature` 체인: ① **`TAAU` + HDR AMD `RCAS`** + **`RenderUpscaler` 트레이트(`FSR`/`XeSS`/`DLSS`)** ② 타일 최대 속도 **`Velocity Motion Blur`** ③ **`Physical Bokeh DoF`** ④ **`HDR Bloom`** & **`Sun/Moon God-Rays`** ⑤ **`Auto-Exposure` + `AgX`/`ACES` + `32³` LUT + Vignette** ⑥ **`Stylized Ink Outline`** & **`16-Bit Retro Pixel-Art`** | `7-A`, `7-E` |
+| **10. 네이티브 오버레이 & AOV 인스펙터** | `render_ui`, `render_font`(`swash`), `render_debug_line`, `render_bound_box`, `selected_object`, `render_debug_target_overlay` | **네이티브 `1.0x` 해상도** `UI 2D` + `swash` 한글 폰트 + `Sprite2D/TileChunk`, `3D Debug Wireframe & Selection Outline`, **`Live RenderGraph AOV Inspector`**(2D/2DArray/3D Froxel/Cube IBL 실시간 열람 & `capture-filmstrip`) | `7-A`, `7-F` |
 
 ---
 
@@ -434,3 +491,23 @@ AI가 에러 유무 확인을 넘어 **로직 원인 추적 · 모션/이펙트 
   7. **Stage 4b (사후 코덱 감사 & 원자적 커밋):** 인코딩된 최종 `.ogg`에 대해 `dsp_core` / `audit_audio.py` 감사를 재수행하고, 통과한 경우에만 대상 레이어의 `assets/audio/` 경로에 원자적으로 교체합니다.
 - **논리 경로 불변:** 기존 `assets/...`, `game_data/...`, `shaders/...` 경로와 `AssetGuid`를 그대로 유지하며, 엔진 기본 에셋은 `assets/<domain>/engine/...` 네임스페이스를 사용합니다.
 - **레이어 스캔 & 감시:** `engine_pipeline::asset_db::scan_layered_mounts`가 우선순위 순서로 병합하고 `layer:<id>` 태그 및 크로스-레이어 의존성 별칭을 해석합니다. `engine_cli atlas` / `studio` / `asset-layers` 및 `gh_cli validate-campaign`이 동일 스캐너를 공유하며, `AutoCookWatcher::start_mounted`가 마운트 접두사별 라이브 핫리로드를 지원합니다.
+
+---
+
+## 15. 범용 프레임워크 경계 & 프로덕션 런타임 파이프라인 (`ADR-014`)
+
+게임 제작 돌입 시 엔진이 특정 장르나 단일 게임 코드에 종속되지 않도록 **3계층 엄격 분리**, **Layer 1 결정론 스켈레탈 애니메이션**, **분리형 공유 `.gltf` 애니메이션 익스포트**, **런타임 `.scene`/`.model` 데이터 로더**를 표준으로 확정합니다.
+
+1. **3계층 엄격 분리 (Zero Game-Specific Leakage):**
+   - **엔진 코어 (`ubuntunux_asset_manager`, `engine_render`, `engine_runtime`):** 장르 불변 100%. G-Buffer/Indirect/Bindless 렌더러, `VirtualAssetIo`, `cpal`/`gilrs` 디바이스, 런타임 `.scene`/`.model`/`.matinst` 로더, 인게임 콘솔(`EngineCommand` 직결), 세이브/옵션 IO 어댑터.
+   - **범용 게임플레이 프레임워크 (`sim_world`, `sim_kits`, GPU/IO 0%):** `anim`(결정론 스켈레탈 애니), `spatial`/`physics`(SAH BVH·복합 셰이프·관절 제한 래그돌), `motor`(Kinematic 컨트롤러·`CameraRig`), `hit_query`(3D 본-캡슐 스윕·`HitFilterSet`), `action`(선입력 버퍼·`Startup/Active/Recovery` 타임라인·`StatModifierStack`), `navigation`(`NavAgent`/`FlowField`/`Boids`), `tactical_ai`(데이터 드리븐 FSM·응답 곡선), `spawn_director`, `scenario_coop`, `ui_core`/`l10n`.
+   - **이식 금지(게임 전용 로직):** `StoneAge`의 라이프심/종족 하드코딩(`fishing`, `coop_actions` 애정/생활, `cave_mural`, `koa_charm`, `living_home`, 크래프트 `recipes`, `wardrobe`, `actions_social/routine`, `bubbles`, 수영/젖음/추위, `RaptorLeap`/`BullCharge`, `game_scenarios/*`, 바이옴 앰비언스 존)은 엔진에 이식하지 않으며, 기존 `sim_kits::agent_ai::utility::evaluate_wardrobe_gift` 잔재도 Phase 9-A에서 제거합니다. `GoldenHammer` 고유 규칙(강인도·패리·콤보 공식·보스 패턴·캠페인 딜레마)은 호스트 `gh_domain`에만 배치합니다.
+2. **Layer 1 고정 틱 결정론 스켈레탈 애니메이션 권위 (`sim_kits::anim`):**
+   - 포즈 평가·크로스페이드·1D/2D 블렌드·상/하체 본 마스크·루트모션 델타 추출·2-Bone 발/에임 IK·제네릭 태그 `AnimNotify`·동적 무기 소켓 행렬은 **Layer 1(`60 Hz` 고정 틱)**에서 계산합니다.
+   - Layer 2(`engine_render`)는 보간된 `skin_matrices` 및 `prev_skin_matrices`만 소비해 GPU 스키닝과 `SceneVelocity` 모션 벡터를 기록하므로, 헤드리스 서버/리플레이와 화면 렌더링이 바이트 단위로 일치합니다.
+3. **Blender 이중 모드 `.gltf` 애니메이션 & 실제 계층 익스포트 (`blender_addon_v2`):**
+   - **기본 워크플로우(분리형 공유/리타게팅):** 캐릭터 메쉬/리그 `.gltf`(MikkTSpace 탄젠트 포함)와 Action/NLA 애니메이션 클립 `.gltf` + 타임라인 이벤트 마커 JSON을 분리 익스포트하여 다수 캐릭터 간 클립 공유 및 rest-delta 리타게팅을 지원합니다.
+   - **겸용 워크플로우(단일 파일 내장형):** 단순 프롭/단일 보스용 단일 `.gltf`(메쉬+스켈레톤+Action 내장)도 동일 로더가 수용합니다.
+   - **실제 계층 추출:** 자식 콜라이더(`UCX_*/UBX_*/USP_*/UCP_*` + `_camera_collision`), 본 소켓 Empty, 씬 TRS 트랜스폼/라이트/스폰, `.fx`, `.scenario`를 Blender 원본 계층에서 직접 추출합니다(`LayerExportContext` 소유 레이어 격리 유지, `ubuntunux_asset_manager` 스키마 **Additive-Only** 준수).
+4. **런타임 데이터 로더 (`engine_runtime::scene_loader`):**
+   - `.scene`(+ `.hfield`), `.model`, `.matinst`, `.fx`, `.scenario`를 `VirtualAssetIo`로 읽어 `SimWorld`·`PhysicsWorld`·`VkRenderer`에 즉시 인스턴스화하며, 코드에 메쉬/텍스처/좌표를 하드코딩하지 않고 `AutoCookWatcher`로 실시간 핫리로드합니다.
