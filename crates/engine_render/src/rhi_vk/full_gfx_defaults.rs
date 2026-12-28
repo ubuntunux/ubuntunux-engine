@@ -174,11 +174,13 @@ pub(crate) fn build_aura_ribbon_verts(cam_pos: Vec3, time_sec: f32) -> Vec<FxVer
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn rebuild_overlay_mesh(
     font_atlas: Option<&mut DynamicFontAtlas>,
     white_uv: &mut [f32; 4],
     hud_title: &str,
     hud_subline: &str,
+    extra_labels: &[crate::passes::HudTextLabel],
     ui_primitives: &[core_schema::UiDrawCmd],
     sprites_2d: &[core_schema::Sprite2dDrawCmd],
 ) -> (
@@ -189,20 +191,20 @@ pub(crate) fn rebuild_overlay_mesh(
     let Some(atlas) = font_atlas else {
         return (Vec::new(), Vec::new(), None);
     };
-    let labels = [
-        crate::passes::HudTextLabel {
-            text: hud_title.to_owned(),
-            x_px: 26.0,
-            y_px: 72.0,
-            color_rgba: [1.0, 0.94, 0.72, 0.98],
-        },
-        crate::passes::HudTextLabel {
-            text: hud_subline.to_owned(),
-            x_px: 26.0,
-            y_px: 96.0,
-            color_rgba: [0.84, 0.91, 1.0, 0.92],
-        },
-    ];
+    let mut labels = Vec::with_capacity(2 + extra_labels.len());
+    labels.push(crate::passes::HudTextLabel {
+        text: hud_title.to_owned(),
+        x_px: 26.0,
+        y_px: 72.0,
+        color_rgba: [1.0, 0.94, 0.72, 0.98],
+    });
+    labels.push(crate::passes::HudTextLabel {
+        text: hud_subline.to_owned(),
+        x_px: 26.0,
+        y_px: 96.0,
+        color_rgba: [0.84, 0.91, 1.0, 0.92],
+    });
+    labels.extend_from_slice(extra_labels);
     let prev_glyphs = atlas.glyph_count();
     let (verts, indices, _) = crate::passes::build_ui_and_text_overlay_mesh(
         ui_primitives,
@@ -276,4 +278,27 @@ pub(crate) fn build_instance_list(
     }
     *prev_models = next_prev;
     (instances, triangle_count)
+}
+
+pub(crate) fn upload_particle_bursts(
+    dev: &ash::Device,
+    ssbo: &crate::rhi_vk::resources::GpuBuffer,
+    bursts: Vec<GpuParticleState>,
+    burst_cursor: &mut usize,
+    cam_pos: Vec3,
+) {
+    let stride = std::mem::size_of::<GpuParticleState>();
+    for p in bursts {
+        let mut rel = p;
+        rel.pos_life[0] -= cam_pos.x;
+        rel.pos_life[1] -= cam_pos.y;
+        rel.pos_life[2] -= cam_pos.z;
+        let slot = *burst_cursor % MAX_PARTICLES;
+        *burst_cursor = (*burst_cursor + 1) % MAX_PARTICLES;
+        let _ = ssbo.write_bytes_at_offset(
+            dev,
+            (slot * stride) as u64,
+            crate::rhi_vk::bindless::as_pod_bytes(std::slice::from_ref(&rel)),
+        );
+    }
 }

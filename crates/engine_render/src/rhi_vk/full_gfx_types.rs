@@ -3,8 +3,9 @@
 
 use crate::passes::{
     BloomGodRaysConfig, BokehDofConfig, ColorGradeLutPreset, DebugWireVertex, DeferredDecalGpu,
-    LightDataGpu, MotionBlurConfig, Retro16BitConfig, ScreenSpaceGiConfig, StylizedOutlineConfig,
-    TaauRcasConfig, TonemapGradeConfig, TonemapOperator,
+    FxVertex, GpuParticleState, HudTextLabel, LightDataGpu, MotionBlurConfig, Retro16BitConfig,
+    ScreenSpaceGiConfig, StylizedOutlineConfig, TaauRcasConfig, TonemapGradeConfig,
+    TonemapOperator,
 };
 use crate::rhi::ShaderBinaryPair;
 use crate::rhi_vk::postfx_pass::PostFxChainConfig;
@@ -54,6 +55,9 @@ pub struct FullGraphicsFrameExtras {
     pub lights: Vec<LightDataGpu>,
     pub hud_title: String,
     pub hud_subline: String,
+    pub extra_hud_labels: Vec<HudTextLabel>,
+    pub custom_ribbon_verts: Vec<FxVertex>,
+    pub particle_bursts: Vec<GpuParticleState>,
     pub debug_wires: Vec<DebugWireVertex>,
     pub time_sec: f32,
 }
@@ -66,6 +70,9 @@ impl Default for FullGraphicsFrameExtras {
             hud_title: "GoldenHammer · Full Graphics Pipeline".to_owned(),
             hud_subline: "TAAU · IBL · GTAO/SSR/SSGI · Bruneton Sky · Froxel Fog · Bloom · ACES"
                 .to_owned(),
+            extra_hud_labels: Vec::new(),
+            custom_ribbon_verts: Vec::new(),
+            particle_bursts: Vec::new(),
             debug_wires: Vec::new(),
             time_sec: 0.0,
         }

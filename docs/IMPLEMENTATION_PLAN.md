@@ -479,3 +479,12 @@ flowchart LR
   - `gh_app --mode headless --max-frames 24`: **`0.313 ms` GPU**, `full_graphics_enabled: true`, **`VVL 0/0`**, `final_frame.png` 시각 확인 완료
   - 3개 저장소 정적 검증(`fmt`/`clippy -D warnings`/`test`) 및 전체 러너 통과: `ubuntunux_asset_manager` **`7/7` (`4.69 s`)**, `ubuntunux-engine` **`23/23` (`34.16 s`)**, `GoldenHammer` **`44/44` (`79.41 s`)**
   - `python3 deploy.py --platforms auto` (`23.85 s`): `dist/GoldenHammer.zip` **`15.74 MB` (`16,504,656 B`, `147`파일, `full_gfx/` 35종 사전 컴파일 SPIR-V 포함)**, 압축 해제 헤드리스 `precompiled_spirv` + `full_graphics_enabled: true` + **VVL `0/0`**, `wine gh_app.exe --help` **PASS**
+
+#### `gh_app` Phase 10 풀스택 통합 & 엔진 런타임 확장 훅 (`engine_runtime` + `engine_render` + `gh_app`) ✅ 완료
+- **목표:** `phase10-sandbox` 검증 기능 전체를 실제 실행 앱 `gh_app`에 통합하고, 필요한 범용 엔진 훅(`on_pre_render`, `TextInput`, 추가 `RuntimeKey`, 스키닝 SSBO/파티클 버스트/커스텀 리본/`extra_hud_labels`)을 제공합니다.
+- **대상 파일 (`≤ 600 LOC`):** `ubuntunux-engine/crates/engine_runtime/src/{runner_types.rs (158), runner.rs (585)}`, `ubuntunux-engine/crates/engine_render/src/rhi_vk/{resources.rs (482), full_gfx_types.rs (212), full_gfx_defaults.rs (304), full_gfx_runtime.rs (598)}`, `GoldenHammer/crates/gh_domain/src/{sandbox.rs (598), sandbox_ext.rs (226), lib.rs}`, `GoldenHammer/crates/gh_app/src/{scene_assets.rs (335), hud_and_io.rs (286), app.rs (560), main.rs (237)}`, `GoldenHammer/deploy.py`
+- **완료 검증 결과 (`2026-12-29`, RTX 4080 SUPER):**
+  - `gh_app` 실에셋 로드(`crater_lake_rim.scene`/`.hfield`, `allied_vanguard`/`earth_demon_lord`/`golden_hammer.gltf` 소켓, `hammer_shockwave.fx`, `crater_boss_intro.scenario`, `hammer_impact.bank`/`boss_roar_quake.bank`), `cpal`/`gilrs`/마우스, `M`/`Tab` 캠페인 전선 지도 UI(호버·클릭), `` ` ``/`F1` 콘솔, `F5`/`F9` `PersistenceStore`(원자적+`BLAKE3`) 통합 완료
+  - 3개 저장소 `fmt`/`clippy -D warnings`/`cargo test` **전부 0경고·0실패**, `gh_app` 전투(`0.314 ms` GPU, `cutscene_handed_over: true`) · 컷신(`0.318 ms` GPU) `final_frame.png` 시각 확인(보스 HP 배경판 포함), **VVL `0/0`**
+  - 전체 러너 통과: `ubuntunux_asset_manager` **`7/7` (`4.58 s`)**, `ubuntunux-engine` **`23/23` (`34.38 s`)**, `GoldenHammer` **`44/44` (`74.91 s`)**
+  - `python3 deploy.py --platforms auto` (`24.22 s`): `dist/GoldenHammer.zip` **`16.57 MB` (`17,377,076 B`, `147`파일, `precompiled_spirv`, `full_graphics_enabled: true`, `phase10_stack_active: true`, `wine` PASS, VVL `0/0`)**

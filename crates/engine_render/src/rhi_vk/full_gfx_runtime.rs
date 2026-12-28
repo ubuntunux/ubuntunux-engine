@@ -15,6 +15,7 @@ use crate::rhi_vk::env_scene_setup::SkyCompositeUniform;
 use crate::rhi_vk::full_gfx_defaults::{
     MAX_PARTICLES, build_ambient_embers, build_aura_ribbon_verts, build_instance_list,
     default_arena_decals, default_forge_lights, init_hud_atlas, rebuild_overlay_mesh,
+    upload_particle_bursts,
 };
 use crate::rhi_vk::full_gfx_record::{FullGfxRecordArgs, record_full_gfx_frame};
 use crate::rhi_vk::full_gfx_setup::{
@@ -73,6 +74,7 @@ pub(crate) struct FullGraphicsRuntime {
     prev_view_proj: Option<[[f32; 4]; 4]>,
     prev_models: BTreeMap<u64, [[f32; 4]; 4]>,
     frame_index: u64,
+    burst_cursor: usize,
     extras: FullGraphicsFrameExtras,
     font_atlas: Option<DynamicFontAtlas>,
     white_uv: [f32; 4],
@@ -195,6 +197,7 @@ impl FullGraphicsRuntime {
             prev_view_proj: None,
             prev_models: BTreeMap::new(),
             frame_index: 0,
+            burst_cursor: 0,
             extras: FullGraphicsFrameExtras::default(),
             font_atlas,
             white_uv,
@@ -354,13 +357,18 @@ impl FullGraphicsRuntime {
         );
         let draw_count = instances.len();
         let identity = mat4_to_cols(&nalgebra::Matrix4::identity());
+        let bones: Vec<[[f32; 4]; 4]> = if packet.skin_matrices.is_empty() {
+            vec![identity]
+        } else {
+            packet.skin_matrices.iter().copied().take(64).collect()
+        };
         self.bindless.upload_frame_data(
             ctx,
             &frame_ubo,
             &instances,
             &self.mat_list,
-            &[identity],
-            &[identity],
+            &bones,
+            &bones,
         )?;
 
         // Decals & dynamic lights (default arena forge lights + runes when caller didn't override).
@@ -449,8 +457,20 @@ impl FullGraphicsRuntime {
             .sky_ubo
             .write_bytes(dev, as_pod_bytes(std::slice::from_ref(&sky_ubo)))?;
 
-        // Build subtle golden swing/aura ribbon around the arena center.
-        let ribbon = build_aura_ribbon_verts(cam_pos, time_sec);
+        if !self.extras.particle_bursts.is_empty() {
+            let bursts = std::mem::take(&mut self.extras.particle_bursts);
+            upload_particle_bursts(
+                dev,
+                &self.particle_ssbo,
+                bursts,
+                &mut self.burst_cursor,
+                cam_pos,
+            );
+        }
+
+        // Combine ambient golden aura ribbon with live `CosmeticWorld` weapon trail.
+        let mut ribbon = build_aura_ribbon_verts(cam_pos, time_sec);
+        ribbon.extend_from_slice(&self.extras.custom_ribbon_verts);
         let ribbon_count = ribbon.len().min(MAX_RIBBON_VERTS);
         if ribbon_count > 0 {
             self.ribbon_vbo
@@ -464,6 +484,7 @@ impl FullGraphicsRuntime {
             &mut self.white_uv,
             &self.extras.hud_title,
             &self.extras.hud_subline,
+            &self.extras.extra_hud_labels,
             &packet.ui_primitives,
             &packet.sprites_2d,
         );

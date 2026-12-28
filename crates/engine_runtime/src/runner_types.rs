@@ -35,16 +35,59 @@ pub enum RuntimeKey {
     ShiftLeft,
     ControlLeft,
     Escape,
+    Backquote,
+    Tab,
+    M,
+    Enter,
+    Backspace,
+    F1,
+    F5,
+    F9,
     F12,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InputEvent {
     Key { key: RuntimeKey, pressed: bool },
+    TextInput { ch: char },
     FocusChanged { focused: bool },
     MouseDelta { dx: f32, dy: f32 },
     MouseButton { button: u8, pressed: bool },
     CursorMoved { x: f32, y: f32 },
+}
+
+pub(crate) fn map_keycode(code: winit::keyboard::KeyCode) -> Option<RuntimeKey> {
+    use winit::keyboard::KeyCode;
+    match code {
+        KeyCode::KeyW => Some(RuntimeKey::W),
+        KeyCode::KeyA => Some(RuntimeKey::A),
+        KeyCode::KeyS => Some(RuntimeKey::S),
+        KeyCode::KeyD => Some(RuntimeKey::D),
+        KeyCode::ArrowUp => Some(RuntimeKey::Up),
+        KeyCode::ArrowDown => Some(RuntimeKey::Down),
+        KeyCode::ArrowLeft => Some(RuntimeKey::Left),
+        KeyCode::ArrowRight => Some(RuntimeKey::Right),
+        KeyCode::KeyJ => Some(RuntimeKey::J),
+        KeyCode::KeyK => Some(RuntimeKey::K),
+        KeyCode::KeyL => Some(RuntimeKey::L),
+        KeyCode::KeyU => Some(RuntimeKey::U),
+        KeyCode::KeyR => Some(RuntimeKey::R),
+        KeyCode::KeyQ => Some(RuntimeKey::Q),
+        KeyCode::KeyM => Some(RuntimeKey::M),
+        KeyCode::Space => Some(RuntimeKey::Space),
+        KeyCode::ShiftLeft => Some(RuntimeKey::ShiftLeft),
+        KeyCode::ControlLeft => Some(RuntimeKey::ControlLeft),
+        KeyCode::Escape => Some(RuntimeKey::Escape),
+        KeyCode::Backquote => Some(RuntimeKey::Backquote),
+        KeyCode::Tab => Some(RuntimeKey::Tab),
+        KeyCode::Enter => Some(RuntimeKey::Enter),
+        KeyCode::Backspace => Some(RuntimeKey::Backspace),
+        KeyCode::F1 => Some(RuntimeKey::F1),
+        KeyCode::F5 => Some(RuntimeKey::F5),
+        KeyCode::F9 => Some(RuntimeKey::F9),
+        KeyCode::F12 => Some(RuntimeKey::F12),
+        _ => None,
+    }
 }
 
 /// Threading model for `run_engine_loop` (`Phase 9-C`).
@@ -108,6 +151,7 @@ pub trait RuntimeApp {
     fn on_input(&mut self, _event: InputEvent, _shutdown: &ShutdownController) {}
     fn on_hot_reload(&mut self, _event: &HotReloadEvent, _renderer: &mut VkRenderer) {}
     fn on_fixed_tick(&mut self, dt_sec: f32, aspect: f32, shutdown: &ShutdownController);
+    fn on_pre_render(&mut self, _renderer: &mut VkRenderer) {}
     fn extract_frame(&self, alpha: f32) -> RenderFramePacket;
     fn on_frame_rendered(&mut self, _offscreen: Option<OffscreenFrameResult>) {}
     fn on_shutdown(&mut self, _summary: &RunSummary) {}

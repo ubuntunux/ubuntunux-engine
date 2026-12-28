@@ -54,12 +54,25 @@ impl GpuBuffer {
 
     #[allow(unsafe_code)]
     pub fn write_bytes(&self, device: &ash::Device, bytes: &[u8]) -> Result<(), RenderError> {
-        // SAFETY: Caller ensures this buffer is host-visible and large enough.
+        self.write_bytes_at_offset(device, 0, bytes)
+    }
+
+    #[allow(unsafe_code)]
+    pub fn write_bytes_at_offset(
+        &self,
+        device: &ash::Device,
+        offset: vk::DeviceSize,
+        bytes: &[u8],
+    ) -> Result<(), RenderError> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        // SAFETY: Caller ensures this buffer is host-visible and large enough for offset + len.
         unsafe {
             let mapped = device
                 .map_memory(
                     self.memory,
-                    0,
+                    offset,
                     bytes.len() as vk::DeviceSize,
                     vk::MemoryMapFlags::empty(),
                 )

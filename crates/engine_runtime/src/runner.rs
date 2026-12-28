@@ -2,6 +2,7 @@ use crate::clock::{FixedTimestepClock, monotonic_now};
 use crate::runner_pipelined::run_pipelined_two_frame_ring;
 use crate::runner_types::{
     ExecutionThreadingMode, InputEvent, LoopConfig, RuntimeApp, RuntimeError, RuntimeKey,
+    map_keycode,
 };
 use crate::shutdown::{LifecyclePhase, RunMode, RunSummary, ShutdownController, ShutdownReason};
 use engine_render::{RenderError, ShaderBinaryPair, VkRenderer};
@@ -11,34 +12,9 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::PhysicalKey;
 use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
 use winit::window::{Window, WindowAttributes, WindowId};
-
-fn map_keycode(code: KeyCode) -> Option<RuntimeKey> {
-    match code {
-        KeyCode::KeyW => Some(RuntimeKey::W),
-        KeyCode::KeyA => Some(RuntimeKey::A),
-        KeyCode::KeyS => Some(RuntimeKey::S),
-        KeyCode::KeyD => Some(RuntimeKey::D),
-        KeyCode::ArrowUp => Some(RuntimeKey::Up),
-        KeyCode::ArrowDown => Some(RuntimeKey::Down),
-        KeyCode::ArrowLeft => Some(RuntimeKey::Left),
-        KeyCode::ArrowRight => Some(RuntimeKey::Right),
-        KeyCode::KeyJ => Some(RuntimeKey::J),
-        KeyCode::KeyK => Some(RuntimeKey::K),
-        KeyCode::KeyL => Some(RuntimeKey::L),
-        KeyCode::KeyU => Some(RuntimeKey::U),
-        KeyCode::KeyR => Some(RuntimeKey::R),
-        KeyCode::KeyQ => Some(RuntimeKey::Q),
-        KeyCode::Space => Some(RuntimeKey::Space),
-        KeyCode::ShiftLeft => Some(RuntimeKey::ShiftLeft),
-        KeyCode::ControlLeft => Some(RuntimeKey::ControlLeft),
-        KeyCode::Escape => Some(RuntimeKey::Escape),
-        KeyCode::F12 => Some(RuntimeKey::F12),
-        _ => None,
-    }
-}
 
 /// Runs the fixed-timestep engine execution loop with deterministic lifecycle
 /// transitions (`Initializing -> Running -> Draining -> ShuttingDown -> Terminated`).
@@ -152,6 +128,7 @@ fn run_headless_loop(
         total_ticks += 1;
 
         if shutdown.is_requested() {
+            app.on_pre_render(&mut renderer);
             let packet = app.extract_frame(1.0);
             if let Ok((_, result)) = renderer.render_offscreen_lookdev(&packet) {
                 gpu_ms_sum += result.telemetry.total_gpu_ms;
@@ -161,6 +138,7 @@ fn run_headless_loop(
             break;
         }
 
+        app.on_pre_render(&mut renderer);
         let packet = app.extract_frame(1.0);
         let (_, result) = renderer.render_offscreen_lookdev(&packet)?;
         gpu_ms_sum += result.telemetry.total_gpu_ms;
@@ -373,11 +351,19 @@ impl ApplicationHandler for WindowedHost<'_> {
                     .on_input(InputEvent::FocusChanged { focused }, &self.shutdown);
             }
             WindowEvent::KeyboardInput { event: key_ev, .. } => {
+                let pressed = key_ev.state == ElementState::Pressed;
+                if pressed && let Some(text) = key_ev.text.as_deref() {
+                    for ch in text.chars() {
+                        if !ch.is_control() {
+                            self.app
+                                .on_input(InputEvent::TextInput { ch }, &self.shutdown);
+                        }
+                    }
+                }
                 if !key_ev.repeat
                     && let PhysicalKey::Code(code) = key_ev.physical_key
                     && let Some(key) = map_keycode(code)
                 {
-                    let pressed = key_ev.state == ElementState::Pressed;
                     if pressed && key == RuntimeKey::Escape {
                         self.shutdown.request(ShutdownReason::UserEscape);
                         event_loop.exit();
@@ -449,6 +435,9 @@ impl ApplicationHandler for WindowedHost<'_> {
                     for ev in bridge.drain_events() {
                         self.app.on_hot_reload(&ev, renderer);
                     }
+                }
+                if let Some(renderer) = self.renderer.as_mut() {
+                    self.app.on_pre_render(renderer);
                 }
                 let packet = self.app.extract_frame(self.clock.alpha());
                 let Some(renderer) = self.renderer.as_mut() else {
