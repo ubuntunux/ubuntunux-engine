@@ -219,6 +219,24 @@ pub(crate) fn record_overlay_and_present(
     output: FullGfxOutput,
 ) {
     let (dw, dh) = (t.disp_w, t.disp_h);
+    let aov_mode = args.runtime_cfg.aov_debug_view as u32;
+    if aov_mode > 0 {
+        let p = profiler.begin_pass(d, cmd, "ultra_aov_inspector_1x");
+        barrier_color(
+            d,
+            cmd,
+            t.fx.ldr_c.image,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::GENERAL,
+            vk::AccessFlags2::SHADER_WRITE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+        );
+        let apc: [u32; 4] = [dw, dh, aov_mode, 0];
+        t.ultra
+            .aov_stage
+            .dispatch(d, cmd, as_pod_bytes(&apc), dw, dh);
+        profiler.end_pass(d, cmd, p);
+    }
     let has_overlay = args.wire_vert_count > 0 || args.ui_idx_count > 0;
     if has_overlay {
         barrier_color(

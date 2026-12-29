@@ -19,6 +19,7 @@ pub mod rhi_vk;
 pub mod skinning;
 pub mod sprite2d;
 pub mod ssim;
+pub mod ultra_showcase;
 pub mod upscaler;
 
 pub use assets::{load_dds_texture, load_gltf_static_mesh};
@@ -26,7 +27,9 @@ pub use assets_skinned::{
     CpuSkinnedMeshData, SkinnedVertex, load_gltf_anim_clip, load_gltf_skinned_mesh,
     skeleton_data_to_asset,
 };
-pub use capture::{compute_camera_relative_matrices, encode_rgba8_png, project_entity_bboxes};
+pub use capture::{
+    compute_camera_relative_matrices, decode_rgba8_png, encode_rgba8_png, project_entity_bboxes,
+};
 pub use filmstrip::{FilmstripTileInput, apply_debug_aov, compose_filmstrip_grid};
 pub use font::{DynamicFontAtlas, GlyphEntry, KOREAN_FONT_CANDIDATE_PATHS, s_curve_alpha_lut};
 pub use lod::{CdlodMorph, SseLodSelector, StbnCrossfade, octahedral_decode, octahedral_encode};
@@ -68,16 +71,17 @@ pub use rhi::{
     RendererConfig, ShaderBinaryPair, StaticVertex, TextureFormat, WindowFrameMetrics,
 };
 pub use rhi_vk::{
-    CubeImage, DebugWireGpuPipe, DebugWirePushConstants, DeferredLightingPass, DeferredPassReport,
-    DynamicCubemapIbl, EnvironmentPassReport, EnvironmentScenePass, FullGraphicsFrameExtras,
+    AovDebugView, CubeImage, DebugWireGpuPipe, DebugWirePushConstants, DeferredLightingPass,
+    DeferredPassReport, DynamicCubemapIbl, EnvironmentPassReport, EnvironmentScenePass,
+    FullGraphicsFrameExtras, FullGraphicsFrameStats, FullGraphicsRuntimeConfig,
     FullGraphicsShaderBlobs, GBufferFrameReport, GBufferIndirectPass, GBufferPushConstants,
     GlobalFrameUniform, GpuImage3D, InstanceDataGpu, MAX_BINDLESS_TEXTURES, MaterialDataGpu,
     MeshArenaSlice, NativeOverlayPass, OverlayPassReport, ParticlesFxPass, ParticlesFxPassReport,
     Phase7cShaderBlobs, Phase7dShaderBlobs, Phase7eShaderBlobs, Phase7fShaderBlobs,
-    Phase9bShaderBlobs, PostFxChainConfig, PostFxChainPass, PostFxPassReport, SHADING_DEFAULT_LIT,
-    SHADING_FOLIAGE, SHADING_STYLIZED_TOON, SHADING_SUBSURFACE_FACE, SHADING_UNLIT,
-    Sprite2dGpuPipe, Sprite2dPushConstants, TransferBenchResult, TranslucentDrawRef, VkRenderer,
-    compute_timestamp_mask, screen_ortho_vk, timestamp_ticks_to_ms,
+    Phase9bShaderBlobs, PostFxChainConfig, PostFxChainPass, PostFxPassReport, RenderQualityPreset,
+    SHADING_DEFAULT_LIT, SHADING_FOLIAGE, SHADING_STYLIZED_TOON, SHADING_SUBSURFACE_FACE,
+    SHADING_UNLIT, Sprite2dGpuPipe, Sprite2dPushConstants, SurfaceArchetype, TransferBenchResult,
+    TranslucentDrawRef, VkRenderer, compute_timestamp_mask, screen_ortho_vk, timestamp_ticks_to_ms,
 };
 pub use skinning::{
     AnimationPose, BoneDef, BoneSocketDef, FaceAtlasUv, MAX_SKIN_BONES, MasterPoseSync,

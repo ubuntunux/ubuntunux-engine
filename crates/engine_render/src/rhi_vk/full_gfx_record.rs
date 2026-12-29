@@ -1,31 +1,37 @@
-//! Single-command-buffer recording for the unified real-time full-graphics pipeline:
-//! Hi-Z Indirect 4-MRT G-Buffer -> Decals -> IBL -> GTAO/SSR/SSGI -> Linear-HDR Deferred ->
-//! 3D Froxel Fog -> Bruneton Sky Composite -> Particles/FX -> PostFX -> 1.0x Overlay -> Present.
+//! Single-command-buffer recording for the unified `StoneAge Ultra` Full Graphics Pipeline.
 
 use crate::passes::ScreenSpaceGiConfig;
 use crate::rhi_vk::arena::GeometryArena;
 use crate::rhi_vk::bindless::{GBufferPushConstants, GlobalBindlessTable, as_pod_bytes};
-use crate::rhi_vk::deferred_setup::{barrier_color, record_gbuffer_pass};
+use crate::rhi_vk::deferred_setup::barrier_color;
+use crate::rhi_vk::full_gfx_config::{FullGraphicsRuntimeConfig, SurfaceArchetype};
+use crate::rhi_vk::full_gfx_gbuffer::record_gbuffer_6_archetypes;
+use crate::rhi_vk::full_gfx_history::record_copy_image_2d;
 use crate::rhi_vk::full_gfx_present::{record_overlay_and_present, record_particles_and_fx_hdr};
+use crate::rhi_vk::full_gfx_record_env::{record_bake_ultra_luts_once, record_froxel_and_atmo};
 use crate::rhi_vk::full_gfx_setup::FullGraphicsTargets;
 use crate::rhi_vk::full_gfx_types::FullGfxOutput;
-use crate::rhi_vk::ibl_probe::DynamicCubemapIbl;
+use crate::rhi_vk::gbuffer_targets::GBufferPipeline;
+use crate::rhi_vk::ibl_probe_ultra::UltraIblProbe;
 use crate::rhi_vk::overlay_setup::{DebugWireGpuPipe, Sprite2dGpuPipe};
 use crate::rhi_vk::particles_setup::{FxTranslucentPipe, ParticleComputePipe};
 use crate::rhi_vk::postfx_pass::PostFxChainConfig;
-use crate::rhi_vk::postfx_record::{record_bake_luts_once, record_postfx_from_hdr};
+use crate::rhi_vk::postfx_record::record_postfx_from_hdr;
 use crate::rhi_vk::profiler::VkGpuProfiler;
+use crate::rhi_vk::shadow_pass::{ShadowAtlasPass, ShadowUniformGpu};
+use crate::rhi_vk::skinned_arena::SkinnedGeometryArena;
 use crate::rhi_vk::transfer::cmd_image_barrier2_ex;
 use ash::vk;
 
 pub(crate) struct FullGfxRecordArgs<'a> {
     pub inst_count: u32,
+    pub gbuffer_buckets: [(u32, u32); SurfaceArchetype::GBUFFER_COUNT],
+    pub water_range: (u32, u32),
+    pub translucent_range: (u32, u32),
     pub decal_count: u32,
-    pub frustum_planes: [[f32; 4]; 6],
-    pub near_plane: f32,
     pub frame_index: u32,
-    pub sky_blend_ratio: f32,
     pub sun_dir: [f32; 3],
+    pub sun_intensity: f32,
     pub moon_dir: [f32; 3],
     pub time_sec: f32,
     pub cam_right: [f32; 3],
@@ -38,6 +44,8 @@ pub(crate) struct FullGfxRecordArgs<'a> {
     pub jitter_ndc: [f32; 2],
     pub gi_cfg: &'a ScreenSpaceGiConfig,
     pub postfx_cfg: &'a PostFxChainConfig,
+    pub runtime_cfg: &'a FullGraphicsRuntimeConfig,
+    pub shadow_uniform: &'a ShadowUniformGpu,
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
@@ -47,9 +55,12 @@ pub(crate) fn record_full_gfx_frame(
     profiler: &mut VkGpuProfiler,
     t: &mut FullGraphicsTargets,
     bindless: &GlobalBindlessTable,
-    arena: &GeometryArena,
-    gbuf_pipe: &crate::rhi_vk::gbuffer_targets::GBufferPipeline,
-    ibl: &DynamicCubemapIbl,
+    static_arena: &GeometryArena,
+    skinned_arena: &SkinnedGeometryArena,
+    shadow_indirect_buf: vk::Buffer,
+    gbuf_pipes: &[GBufferPipeline; SurfaceArchetype::GBUFFER_COUNT],
+    shadow: &ShadowAtlasPass,
+    ibl: &mut UltraIblProbe,
     particle_pipe: &ParticleComputePipe,
     fx_pipe_hdr: &FxTranslucentPipe,
     particle_vbo: vk::Buffer,
@@ -69,32 +80,13 @@ pub(crate) fn record_full_gfx_frame(
     let (iw, ih) = (t.int_w, t.int_h);
     let (dw, dh) = (t.disp_w, t.disp_h);
     let screen = [iw as f32, ih as f32, 1.0 / iw as f32, 1.0 / ih as f32];
+    let rcfg = args.runtime_cfg;
 
-    if !t.luts_baked {
-        record_bake_luts_once(d, cmd, &t.fx);
-        barrier_color(
-            d,
-            cmd,
-            t.culler.hiz_pyramid.image,
-            vk::ImageLayout::UNDEFINED,
-            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            rd,
-            comp,
-        );
-        t.luts_baked = true;
-    }
+    record_bake_ultra_luts_once(d, cmd, t, ibl);
 
-    // 1. Hi-Z Frustum Cull + 4-MRT Bindless G-Buffer (0.67x)
-    let p = profiler.begin_pass(d, cmd, "hiz_cull");
-    t.culler.record_cull_instances(
-        d,
-        cmd,
-        bindless.instance_ssbo.buffer,
-        args.inst_count,
-        args.frustum_planes,
-        args.near_plane,
-        false,
-    );
+    // 1. 2-Pass Hi-Z Cull + 6-Archetype 4-MRT G-Buffer
+    let p = profiler.begin_pass(d, cmd, "hiz_cull_pass1");
+    t.culler.record_cull_pass1(d, cmd, &args.gbuffer_buckets);
     profiler.end_pass(d, cmd, p);
 
     let gb_pc = GBufferPushConstants {
@@ -103,16 +95,21 @@ pub(crate) fn record_full_gfx_frame(
         dither_override: 0.0,
         pad: 0.0,
     };
-    let p = profiler.begin_pass(d, cmd, "gbuffer_4mrt_indirect");
-    record_gbuffer_pass(
+    let p = profiler.begin_pass(d, cmd, "gbuffer_6arch_pass1");
+    record_gbuffer_6_archetypes(
         d,
         cmd,
         &t.gbuffer,
-        gbuf_pipe,
-        bindless.descriptor_set,
-        arena,
-        &t.culler,
-        args.inst_count,
+        gbuf_pipes,
+        bindless,
+        static_arena,
+        skinned_arena,
+        t.culler.indirect_pass1.buffer,
+        t.culler.counter_buf.buffer,
+        0,
+        &args.gbuffer_buckets,
+        t.culler.draw_indirect_count_supported,
+        false,
         &gb_pc,
     );
     profiler.end_pass(d, cmd, p);
@@ -135,9 +132,69 @@ pub(crate) fn record_full_gfx_frame(
         comp,
         rd,
     );
-    let p = profiler.begin_pass(d, cmd, "generate_min_z");
-    t.culler
-        .record_build_hiz(d, cmd, t.gbuffer.depth.view, iw, ih);
+    let p = profiler.begin_pass(d, cmd, "generate_min_z_chain");
+    t.culler.record_build_hiz_chain(d, cmd, iw, ih);
+    profiler.end_pass(d, cmd, p);
+
+    if rcfg.enable_hiz_occlusion && args.frame_index > 0 {
+        let p = profiler.begin_pass(d, cmd, "hiz_cull_pass2");
+        t.culler
+            .record_cull_pass2(d, cmd, &args.gbuffer_buckets, args.inst_count);
+        profiler.end_pass(d, cmd, p);
+
+        let p = profiler.begin_pass(d, cmd, "gbuffer_6arch_pass2");
+        record_gbuffer_6_archetypes(
+            d,
+            cmd,
+            &t.gbuffer,
+            gbuf_pipes,
+            bindless,
+            static_arena,
+            skinned_arena,
+            t.culler.indirect_pass2.buffer,
+            t.culler.counter_buf.buffer,
+            32,
+            &args.gbuffer_buckets,
+            t.culler.draw_indirect_count_supported,
+            true,
+            &gb_pc,
+        );
+        profiler.end_pass(d, cmd, p);
+
+        cmd_image_barrier2_ex(
+            d,
+            cmd,
+            t.gbuffer.depth.image,
+            vk::ImageAspectFlags::DEPTH,
+            0,
+            1,
+            0,
+            1,
+            vk::QUEUE_FAMILY_IGNORED,
+            vk::QUEUE_FAMILY_IGNORED,
+            vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+            vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            comp,
+            rd,
+        );
+        t.culler.record_build_hiz_chain(d, cmd, iw, ih);
+    }
+    t.culler.record_copy_counters_readback(d, cmd);
+
+    // 2. 4-Cascade CSM + 8-Light DPSM Shadow Atlases
+    let p = profiler.begin_pass(d, cmd, "shadow_csm_dpsm");
+    shadow.record_shadows_with_cmds(
+        d,
+        cmd,
+        bindless,
+        static_arena,
+        skinned_arena,
+        shadow_indirect_buf,
+        &args.gbuffer_buckets,
+        args.shadow_uniform,
+    );
     profiler.end_pass(d, cmd, p);
 
     for img in [t.gbuffer.rt2_normal.image, t.gbuffer.rt3_velocity.image] {
@@ -163,7 +220,7 @@ pub(crate) fn record_full_gfx_frame(
         );
     }
 
-    // 2. Deferred Decals
+    // 3. Deferred Decals
     if args.decal_count > 0 {
         let p = profiler.begin_pass(d, cmd, "deferred_decals");
         let pc = [
@@ -176,7 +233,7 @@ pub(crate) fn record_full_gfx_frame(
             0,
             0,
         ];
-        t.deferred
+        t.ultra
             .decal_stage
             .dispatch(d, cmd, as_pod_bytes(&pc), iw, ih);
         profiler.end_pass(d, cmd, p);
@@ -193,16 +250,43 @@ pub(crate) fn record_full_gfx_frame(
         );
     }
 
-    // 3. Dynamic Cubemap IBL + GTAO/Bent-Normal + SSR + 1-Bounce SSGI + Linear-HDR Deferred
-    let p = profiler.begin_pass(d, cmd, "dynamic_ibl");
-    ibl.record_update_ibl(d, cmd, args.sky_blend_ratio, 0.35);
+    // 4. Dynamic Sky Cubemap IBL (5 mips) + 3D Clustered Lights + 2D IFFT Ocean Sim
+    let p = profiler.begin_pass(d, cmd, "dynamic_ibl_5mip");
+    ibl.record_update(
+        d,
+        cmd,
+        args.sun_dir,
+        args.sun_intensity,
+        args.moon_dir,
+        0.35,
+    );
     profiler.end_pass(d, cmd, p);
 
+    let p = profiler.begin_pass(d, cmd, "cluster_cull_lights");
+    t.cluster.record_cull(d, cmd);
+    profiler.end_pass(d, cmd, p);
+
+    if rcfg.enable_ocean {
+        let wind_spd = 7.5 + rcfg.wind_strength * 28.0 + rcfg.rain_intensity * 10.0;
+        let p = profiler.begin_pass(d, cmd, "fft_ocean_ifft_256");
+        t.ocean.record_simulate_ifft(
+            d,
+            cmd,
+            args.time_sec,
+            wind_spd,
+            rcfg.wind_dir,
+            rcfg.ocean_choppiness,
+            rcfg.rain_intensity,
+        );
+        profiler.end_pass(d, cmd, p);
+    }
+
+    // 5. GTAO/Bent-Normal + Temporal SSR + Temporal 1-Bounce SSGI + Linear-HDR Deferred
     for img in [
-        t.deferred.gtao_img.image,
-        t.deferred.ssr_img.image,
-        t.deferred.ssgi_img.image,
-        t.deferred.lit_img.image,
+        t.ultra.gtao_img.image,
+        t.ultra.ssr_img.image,
+        t.ultra.ssgi_img.image,
+        t.ultra.lit_img.image,
     ] {
         barrier_color(
             d,
@@ -226,12 +310,12 @@ pub(crate) fn record_full_gfx_frame(
         gi.gtao_bias,
         args.frame_index as f32,
     ];
-    t.deferred
+    t.ultra
         .gtao_stage
         .dispatch(d, cmd, as_pod_bytes(&gpc), iw, ih);
     profiler.end_pass(d, cmd, p);
 
-    let p = profiler.begin_pass(d, cmd, "ssr_trace");
+    let p = profiler.begin_pass(d, cmd, "ssr_trace_temporal");
     let spc = [
         screen[0],
         screen[1],
@@ -242,12 +326,12 @@ pub(crate) fn record_full_gfx_frame(
         gi.ssr_roughness_cutoff,
         gi.ssr_intensity,
     ];
-    t.deferred
+    t.ultra
         .ssr_stage
         .dispatch(d, cmd, as_pod_bytes(&spc), iw, ih);
     profiler.end_pass(d, cmd, p);
 
-    let p = profiler.begin_pass(d, cmd, "ssgi_trace");
+    let p = profiler.begin_pass(d, cmd, "ssgi_trace_temporal");
     let ipc = [
         screen[0],
         screen[1],
@@ -258,15 +342,15 @@ pub(crate) fn record_full_gfx_frame(
         gi.ssgi_thickness_m,
         args.frame_index as f32,
     ];
-    t.deferred
+    t.ultra
         .ssgi_stage
         .dispatch(d, cmd, as_pod_bytes(&ipc), iw, ih);
     profiler.end_pass(d, cmd, p);
 
     for img in [
-        t.deferred.gtao_img.image,
-        t.deferred.ssr_img.image,
-        t.deferred.ssgi_img.image,
+        t.ultra.gtao_img.image,
+        t.ultra.ssr_img.image,
+        t.ultra.ssgi_img.image,
     ] {
         barrier_color(
             d,
@@ -279,117 +363,84 @@ pub(crate) fn record_full_gfx_frame(
         );
     }
 
-    let p = profiler.begin_pass(d, cmd, "deferred_lighting_hdr");
-    t.deferred.lit_stage.dispatch(d, cmd, &[], iw, ih);
+    let p = profiler.begin_pass(d, cmd, "deferred_lighting_ultra");
+    t.ultra.lit_stage.dispatch(d, cmd, &[], iw, ih);
     profiler.end_pass(d, cmd, p);
     barrier_color(
         d,
         cmd,
-        t.deferred.lit_img.image,
+        t.ultra.lit_img.image,
         vk::ImageLayout::GENERAL,
         vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
         rd,
         comp,
     );
 
-    // 4. Subtle 3D Froxel Volumetric Fog (80x45x32) + Bruneton Sky/Aerial Perspective -> hdr_internal
-    let p = profiler.begin_pass(d, cmd, "froxel_fog_3d");
-    barrier_color(
+    record_copy_image_2d(
         d,
         cmd,
-        t.froxel_raw.image,
-        vk::ImageLayout::UNDEFINED,
-        vk::ImageLayout::GENERAL,
-        wr,
-        comp,
-    );
-    let inj_pc: [u32; 16] = [
-        args.sun_dir[0].to_bits(),
-        args.sun_dir[1].to_bits(),
-        args.sun_dir[2].to_bits(),
-        0.0028_f32.to_bits(),
-        1.0_f32.to_bits(),
-        0.82_f32.to_bits(),
-        0.60_f32.to_bits(),
-        0.58_f32.to_bits(),
-        args.moon_dir[0].to_bits(),
-        args.moon_dir[1].to_bits(),
-        args.moon_dir[2].to_bits(),
-        0.35_f32.to_bits(),
+        t.ultra.ssr_img.image,
+        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        t.ultra.ssr_history.image,
+        iw,
+        ih,
         1,
-        args.time_sec.to_bits(),
-        1.8_f32.to_bits(),
-        90.0_f32.to_bits(),
-    ];
-    unsafe {
-        d.cmd_bind_pipeline(
-            cmd,
-            vk::PipelineBindPoint::COMPUTE,
-            t.frox_inj_stage.pipeline,
-        );
-        d.cmd_bind_descriptor_sets(
-            cmd,
-            vk::PipelineBindPoint::COMPUTE,
-            t.frox_inj_stage.pipe_layout,
-            0,
-            &[t.frox_inj_stage.desc_set],
-            &[],
-        );
-        d.cmd_push_constants(
-            cmd,
-            t.frox_inj_stage.pipe_layout,
-            vk::ShaderStageFlags::COMPUTE,
-            0,
-            as_pod_bytes(&inj_pc),
-        );
-        d.cmd_dispatch(cmd, 80u32.div_ceil(4), 45u32.div_ceil(4), 32u32.div_ceil(4));
+    );
+    record_copy_image_2d(
+        d,
+        cmd,
+        t.ultra.ssgi_img.image,
+        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        t.ultra.ssgi_history.image,
+        iw,
+        ih,
+        1,
+    );
+
+    // 6. Forward Ocean Water & Refractive Solids (blend over lit opaque HDR scene)
+    if (rcfg.enable_ocean && args.water_range.1 > 0) || args.translucent_range.1 > 0 {
+        let p = profiler.begin_pass(d, cmd, "water_refractive_fwd");
+        if rcfg.enable_ocean && args.water_range.1 > 0 {
+            t.ocean.record_render_water(
+                d,
+                cmd,
+                t.ultra.lit_img.image,
+                t.ultra.lit_img.view,
+                t.gbuffer.depth.image,
+                t.gbuffer.depth.view,
+                iw,
+                ih,
+                bindless,
+                static_arena,
+                shadow_indirect_buf,
+                args.water_range.0,
+                args.water_range.1,
+            );
+        }
+        if args.translucent_range.1 > 0 {
+            t.ocean.record_render_water(
+                d,
+                cmd,
+                t.ultra.lit_img.image,
+                t.ultra.lit_img.view,
+                t.gbuffer.depth.image,
+                t.gbuffer.depth.view,
+                iw,
+                ih,
+                bindless,
+                static_arena,
+                shadow_indirect_buf,
+                args.translucent_range.0,
+                args.translucent_range.1,
+            );
+        }
+        profiler.end_pass(d, cmd, p);
     }
-    barrier_color(
-        d,
-        cmd,
-        t.froxel_raw.image,
-        vk::ImageLayout::GENERAL,
-        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-        rd,
-        comp,
-    );
-    barrier_color(
-        d,
-        cmd,
-        t.froxel_integrated.image,
-        vk::ImageLayout::UNDEFINED,
-        vk::ImageLayout::GENERAL,
-        wr,
-        comp,
-    );
-    let int_pc = [90.0_f32, 0.35, 0.0, 0.0];
-    t.frox_int_stage
-        .dispatch(d, cmd, as_pod_bytes(&int_pc), 80, 45);
-    barrier_color(
-        d,
-        cmd,
-        t.froxel_integrated.image,
-        vk::ImageLayout::GENERAL,
-        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-        rd,
-        comp,
-    );
-    profiler.end_pass(d, cmd, p);
 
-    let p = profiler.begin_pass(d, cmd, "atmo_deferred_composite");
-    barrier_color(
-        d,
-        cmd,
-        t.fx.hdr_internal.image,
-        vk::ImageLayout::UNDEFINED,
-        vk::ImageLayout::GENERAL,
-        wr,
-        comp,
-    );
-    t.atmo_comp_stage.dispatch(d, cmd, &[], iw, ih);
-    profiler.end_pass(d, cmd, p);
+    // 7. Froxel Volumetric Fog + Multi-Scatter Sky & Volumetric Clouds + prev_scene_hdr mips
+    record_froxel_and_atmo(d, cmd, profiler, t, args);
 
-    // 5. GPU Compute Particles + HDR Forward Translucent Ribbon Trail
+    // 8. GPU Compute Particles + HDR Translucent Ribbon Trail
     record_particles_and_fx_hdr(
         d,
         cmd,
@@ -402,7 +453,7 @@ pub(crate) fn record_full_gfx_frame(
         args,
     );
 
-    // 6. Full Phase 7-E Post-FX Chain (0.67x -> 1.0x)
+    // 9. Post-FX Chain (1.0x TAA+RCAS / Bloom / GodRays / AutoExp / AgX+ACES+LUT8 / Outline / Retro)
     record_postfx_from_hdr(
         d,
         cmd,
@@ -416,7 +467,7 @@ pub(crate) fn record_full_gfx_frame(
     );
     t.history_valid = true;
 
-    // 7. Native 1.0x Overlay + Zero-Double-Gamma Present/Readback
+    // 10. Optional 1.0x Live AOV Inspector + Native 1.0x UI/Text Overlay + Present
     record_overlay_and_present(
         d,
         cmd,

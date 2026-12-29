@@ -142,3 +142,12 @@ pub fn encode_rgba8_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>,
         .map_err(|err| RenderError::PngEncode(err.to_string()))?;
     Ok(out)
 }
+
+/// Decodes in-memory PNG bytes into tightly packed `(width, height, rgba8)`.
+pub fn decode_rgba8_png(png_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), RenderError> {
+    let img = image::load_from_memory_with_format(png_bytes, image::ImageFormat::Png)
+        .map_err(|err| RenderError::PngEncode(err.to_string()))?
+        .to_rgba8();
+    let (w, h) = img.dimensions();
+    Ok((w, h, img.into_raw()))
+}

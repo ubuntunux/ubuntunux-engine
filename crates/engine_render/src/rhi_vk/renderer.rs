@@ -254,6 +254,57 @@ impl VkRenderer {
         }
     }
 
+    pub fn set_full_graphics_config(
+        &mut self,
+        cfg: crate::rhi_vk::FullGraphicsRuntimeConfig,
+    ) -> Result<(), RenderError> {
+        if let Some(fg) = self.full_gfx.as_mut() {
+            fg.set_config(&self.ctx, cfg)?;
+        }
+        Ok(())
+    }
+
+    pub fn full_graphics_config(&self) -> Option<crate::rhi_vk::FullGraphicsRuntimeConfig> {
+        self.full_gfx.as_ref().map(|fg| fg.config().clone())
+    }
+
+    pub fn full_graphics_stats(&self) -> crate::rhi_vk::FullGraphicsFrameStats {
+        self.full_gfx
+            .as_ref()
+            .map(|fg| fg.stats())
+            .unwrap_or_default()
+    }
+
+    pub fn register_skinned_mesh(
+        &mut self,
+        guid: AssetGuid,
+        mesh: &crate::assets_skinned::CpuSkinnedMeshData,
+    ) -> Result<(), RenderError> {
+        if let Some(fg) = self.full_gfx.as_mut() {
+            fg.register_skinned_mesh(&self.ctx, guid, mesh)?;
+        }
+        Ok(())
+    }
+
+    pub fn register_material_ex(
+        &mut self,
+        guid: AssetGuid,
+        gpu_mat: crate::rhi_vk::MaterialDataGpu,
+        archetype: crate::rhi_vk::SurfaceArchetype,
+        albedo_texture: Option<AssetGuid>,
+    ) {
+        if let Some(fg) = self.full_gfx.as_mut() {
+            fg.register_material_ex(guid, gpu_mat, archetype, albedo_texture);
+        }
+    }
+
+    pub fn resolve_bindless_texture_slot(&self, guid: AssetGuid) -> u32 {
+        self.full_gfx
+            .as_ref()
+            .map(|fg| fg.resolve_texture_slot(guid))
+            .unwrap_or(0)
+    }
+
     pub fn register_aov_demo_targets(&mut self) -> Result<(), RenderError> {
         let Some(aov) = self.aov_pass.as_mut() else {
             return Err(RenderError::Vulkan("AOV inspector not attached".to_owned()));

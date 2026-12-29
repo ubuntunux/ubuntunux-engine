@@ -10,11 +10,61 @@ pub enum TonemapOperator {
     AcesFilmic,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ColorGradeLutPreset {
     Neutral,
     WarmCinematic,
     CoolNoir,
+    Vibrant,
+    WarmGolden,
+    CoolCrisp,
+    Filmic,
+    Pastel,
+}
+
+impl ColorGradeLutPreset {
+    pub const ALL: [Self; 8] = [
+        Self::Neutral,
+        Self::Vibrant,
+        Self::WarmGolden,
+        Self::CoolCrisp,
+        Self::Filmic,
+        Self::Pastel,
+        Self::WarmCinematic,
+        Self::CoolNoir,
+    ];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Neutral => "Off / Neutral",
+            Self::Vibrant => "Stylized Vibrant",
+            Self::WarmGolden => "Warm Golden",
+            Self::CoolCrisp => "Cool Crisp",
+            Self::Filmic => "Filmic",
+            Self::Pastel => "Soft Pastel",
+            Self::WarmCinematic => "Warm Cinematic",
+            Self::CoolNoir => "Cool Noir",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let i = Self::ALL.iter().position(|&v| v == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+
+    pub fn from_cli_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "neutral" | "none" | "off" => Some(Self::Neutral),
+            "vibrant" => Some(Self::Vibrant),
+            "warm_golden" | "golden" => Some(Self::WarmGolden),
+            "cool_crisp" | "cool" => Some(Self::CoolCrisp),
+            "filmic" => Some(Self::Filmic),
+            "pastel" => Some(Self::Pastel),
+            "warm_cinematic" => Some(Self::WarmCinematic),
+            "cool_noir" => Some(Self::CoolNoir),
+            _ => None,
+        }
+    }
 }
 
 /// Generates a `32³` `RGBA16F` 3D color-grading LUT for the given cinematic preset.
@@ -30,7 +80,6 @@ pub fn build_color_grade_lut32_rgba16f(preset: ColorGradeLutPreset) -> Vec<u16> 
                 match preset {
                     ColorGradeLutPreset::Neutral => {}
                     ColorGradeLutPreset::WarmCinematic => {
-                        // Rich golden-amber highlights with deeper filmic S-curve contrast.
                         rf = (rf * 1.12).min(1.0).powf(1.18);
                         gf = (gf * 0.90).min(1.0).powf(1.42);
                         bf = (bf * 0.56).min(1.0).powf(1.75);
@@ -40,6 +89,34 @@ pub fn build_color_grade_lut32_rgba16f(preset: ColorGradeLutPreset) -> Vec<u16> 
                         rf = luma * 0.55 + rf * 0.35;
                         gf = luma * 0.55 + gf * 0.42;
                         bf = (luma * 0.55 + bf * 0.58 + 0.06).min(1.0);
+                    }
+                    ColorGradeLutPreset::Vibrant => {
+                        let luma = rf * 0.2126 + gf * 0.7152 + bf * 0.0722;
+                        rf = (luma + (rf - luma) * 1.24).clamp(0.0, 1.0);
+                        gf = (luma + (gf - luma) * 1.20).clamp(0.0, 1.0);
+                        bf = (luma + (bf - luma) * 1.22).clamp(0.0, 1.0);
+                    }
+                    ColorGradeLutPreset::WarmGolden => {
+                        rf = (rf * 1.08 + 0.02).clamp(0.0, 1.0).powf(0.96);
+                        gf = (gf * 1.01 + 0.01).clamp(0.0, 1.0).powf(1.02);
+                        bf = (bf * 0.88).clamp(0.0, 1.0).powf(1.12);
+                    }
+                    ColorGradeLutPreset::CoolCrisp => {
+                        rf = (rf * 0.94).clamp(0.0, 1.0).powf(1.04);
+                        gf = (gf * 1.02).clamp(0.0, 1.0);
+                        bf = (bf * 1.10 + 0.02).clamp(0.0, 1.0).powf(0.96);
+                    }
+                    ColorGradeLutPreset::Filmic => {
+                        let scurve = |x: f32| x * x * (3.0 - 2.0 * x);
+                        rf = (rf * 0.65 + scurve(rf) * 0.35) * 0.96 + 0.02;
+                        gf = (gf * 0.65 + scurve(gf) * 0.35) * 0.95 + 0.02;
+                        bf = (bf * 0.65 + scurve(bf) * 0.35) * 0.92 + 0.04;
+                    }
+                    ColorGradeLutPreset::Pastel => {
+                        let luma = rf * 0.2126 + gf * 0.7152 + bf * 0.0722;
+                        rf = (luma * 0.22 + rf * 0.78) * 0.88 + 0.08;
+                        gf = (luma * 0.22 + gf * 0.78) * 0.88 + 0.08;
+                        bf = (luma * 0.22 + bf * 0.78) * 0.88 + 0.09;
                     }
                 }
                 out.push(f32_to_f16(rf.clamp(0.0, 1.0)));

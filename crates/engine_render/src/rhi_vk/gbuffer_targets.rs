@@ -106,6 +106,120 @@ impl GBufferPipeline {
         bindless_layout: vk::DescriptorSetLayout,
         shaders: &ShaderBinaryPair,
     ) -> Result<Self, RenderError> {
+        Self::create_with_cull_mode(device, bindless_layout, shaders, vk::CullModeFlags::BACK)
+    }
+
+    #[allow(unsafe_code)]
+    pub fn create_with_cull_mode(
+        device: &ash::Device,
+        bindless_layout: vk::DescriptorSetLayout,
+        shaders: &ShaderBinaryPair,
+        cull_mode: vk::CullModeFlags,
+    ) -> Result<Self, RenderError> {
+        Self::create_static_attrs(device, bindless_layout, shaders, cull_mode, 3)
+    }
+
+    #[allow(unsafe_code)]
+    pub fn create_static_attrs(
+        device: &ash::Device,
+        bindless_layout: vk::DescriptorSetLayout,
+        shaders: &ShaderBinaryPair,
+        cull_mode: vk::CullModeFlags,
+        attr_count: usize,
+    ) -> Result<Self, RenderError> {
+        let binding = [vk::VertexInputBindingDescription::default()
+            .binding(0)
+            .stride(StaticVertex::BYTE_SIZE as u32)
+            .input_rate(vk::VertexInputRate::VERTEX)];
+        let attrs = [
+            vk::VertexInputAttributeDescription::default()
+                .location(0)
+                .binding(0)
+                .format(vk::Format::R32G32B32_SFLOAT)
+                .offset(offset_of!(StaticVertex, position) as u32),
+            vk::VertexInputAttributeDescription::default()
+                .location(1)
+                .binding(0)
+                .format(vk::Format::R32G32B32_SFLOAT)
+                .offset(offset_of!(StaticVertex, normal) as u32),
+            vk::VertexInputAttributeDescription::default()
+                .location(2)
+                .binding(0)
+                .format(vk::Format::R32G32_SFLOAT)
+                .offset(offset_of!(StaticVertex, uv) as u32),
+            vk::VertexInputAttributeDescription::default()
+                .location(3)
+                .binding(0)
+                .format(vk::Format::R32G32B32A32_SFLOAT)
+                .offset(offset_of!(StaticVertex, tangent) as u32),
+        ];
+        Self::create_internal(
+            device,
+            bindless_layout,
+            shaders,
+            &binding,
+            &attrs[..attr_count.clamp(1, 4)],
+            cull_mode,
+        )
+    }
+
+    #[allow(unsafe_code)]
+    pub fn create_skinned(
+        device: &ash::Device,
+        bindless_layout: vk::DescriptorSetLayout,
+        shaders: &ShaderBinaryPair,
+    ) -> Result<Self, RenderError> {
+        use crate::assets_skinned::SkinnedVertex;
+        let binding = [vk::VertexInputBindingDescription::default()
+            .binding(0)
+            .stride(std::mem::size_of::<SkinnedVertex>() as u32)
+            .input_rate(vk::VertexInputRate::VERTEX)];
+        let attrs = [
+            vk::VertexInputAttributeDescription::default()
+                .location(0)
+                .binding(0)
+                .format(vk::Format::R32G32B32_SFLOAT)
+                .offset(offset_of!(SkinnedVertex, position) as u32),
+            vk::VertexInputAttributeDescription::default()
+                .location(1)
+                .binding(0)
+                .format(vk::Format::R32G32B32_SFLOAT)
+                .offset(offset_of!(SkinnedVertex, normal) as u32),
+            vk::VertexInputAttributeDescription::default()
+                .location(2)
+                .binding(0)
+                .format(vk::Format::R32G32_SFLOAT)
+                .offset(offset_of!(SkinnedVertex, uv) as u32),
+            vk::VertexInputAttributeDescription::default()
+                .location(4)
+                .binding(0)
+                .format(vk::Format::R16G16B16A16_UINT)
+                .offset(offset_of!(SkinnedVertex, joints) as u32),
+            vk::VertexInputAttributeDescription::default()
+                .location(5)
+                .binding(0)
+                .format(vk::Format::R32G32B32A32_SFLOAT)
+                .offset(offset_of!(SkinnedVertex, weights) as u32),
+        ];
+        Self::create_internal(
+            device,
+            bindless_layout,
+            shaders,
+            &binding,
+            &attrs,
+            vk::CullModeFlags::BACK,
+        )
+    }
+
+    #[allow(unsafe_code)]
+    fn create_internal(
+        device: &ash::Device,
+        bindless_layout: vk::DescriptorSetLayout,
+        shaders: &ShaderBinaryPair,
+        binding: &[vk::VertexInputBindingDescription],
+        attrs: &[vk::VertexInputAttributeDescription],
+        cull_mode: vk::CullModeFlags,
+    ) -> Result<Self, RenderError> {
         let push_range = [vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
             .offset(0)
@@ -137,30 +251,9 @@ impl GBufferPipeline {
                 .name(&fs_e),
         ];
 
-        let binding = [vk::VertexInputBindingDescription::default()
-            .binding(0)
-            .stride(StaticVertex::BYTE_SIZE as u32)
-            .input_rate(vk::VertexInputRate::VERTEX)];
-        let attrs = [
-            vk::VertexInputAttributeDescription::default()
-                .location(0)
-                .binding(0)
-                .format(vk::Format::R32G32B32_SFLOAT)
-                .offset(offset_of!(StaticVertex, position) as u32),
-            vk::VertexInputAttributeDescription::default()
-                .location(1)
-                .binding(0)
-                .format(vk::Format::R32G32B32_SFLOAT)
-                .offset(offset_of!(StaticVertex, normal) as u32),
-            vk::VertexInputAttributeDescription::default()
-                .location(2)
-                .binding(0)
-                .format(vk::Format::R32G32_SFLOAT)
-                .offset(offset_of!(StaticVertex, uv) as u32),
-        ];
         let vi = vk::PipelineVertexInputStateCreateInfo::default()
-            .vertex_binding_descriptions(&binding)
-            .vertex_attribute_descriptions(&attrs);
+            .vertex_binding_descriptions(binding)
+            .vertex_attribute_descriptions(attrs);
         let ia = vk::PipelineInputAssemblyStateCreateInfo::default()
             .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
         let vp = vk::PipelineViewportStateCreateInfo::default()
@@ -168,7 +261,7 @@ impl GBufferPipeline {
             .scissor_count(1);
         let raster = vk::PipelineRasterizationStateCreateInfo::default()
             .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(vk::CullModeFlags::BACK)
+            .cull_mode(cull_mode)
             .front_face(vk::FrontFace::CLOCKWISE)
             .line_width(1.0);
         let ms = vk::PipelineMultisampleStateCreateInfo::default()

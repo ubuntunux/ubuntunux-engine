@@ -224,62 +224,6 @@ pub(crate) fn rebuild_overlay_mesh(
     (verts, indices, new_tex)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_instance_list(
-    draws: &[core_schema::DrawItem],
-    mesh_slices: &std::collections::BTreeMap<
-        core_ids::AssetGuid,
-        crate::rhi_vk::arena::MeshArenaSlice,
-    >,
-    mat_slots: &std::collections::BTreeMap<
-        core_ids::AssetGuid,
-        (u32, crate::rhi::MaterialParams, Option<core_ids::AssetGuid>),
-    >,
-    prev_models: &mut std::collections::BTreeMap<u64, [[f32; 4]; 4]>,
-    fallback_mesh: crate::rhi_vk::arena::MeshArenaSlice,
-    fallback_mat: u32,
-    cam_pos: Vec3,
-    max_instances: usize,
-) -> (Vec<crate::rhi_vk::bindless::InstanceDataGpu>, u64) {
-    let mut instances = Vec::with_capacity(draws.len());
-    let mut triangle_count = 0u64;
-    let mut next_prev = std::collections::BTreeMap::new();
-    for draw in draws.iter().take(max_instances) {
-        let slice = mesh_slices
-            .get(&draw.mesh)
-            .copied()
-            .unwrap_or(fallback_mesh);
-        let mat_idx = mat_slots
-            .get(&draw.material)
-            .map(|(s, _, _)| *s)
-            .unwrap_or(fallback_mat);
-        let key = (draw.entity.index as u64) | ((draw.entity.generation as u64) << 32);
-        let prev_cr = prev_models
-            .get(&key)
-            .copied()
-            .unwrap_or(draw.camera_relative_matrix);
-        next_prev.insert(key, draw.camera_relative_matrix);
-        let center = (draw.world_aabb.min + draw.world_aabb.max) * 0.5 - cam_pos;
-        let rad = (draw.world_aabb.max - draw.world_aabb.min).norm() * 0.5;
-        let idx = instances.len() as u32;
-        instances.push(crate::rhi_vk::bindless::InstanceDataGpu {
-            camera_relative_model: draw.camera_relative_matrix,
-            prev_camera_relative_model: prev_cr,
-            bounds_center_radius: [center.x, center.y, center.z, rad.max(0.25)],
-            mesh_material_skin: [mat_idx, 0, 0, 1.0_f32.to_bits()],
-            draw_cmd_template: [
-                slice.index_count,
-                slice.first_index,
-                slice.vertex_offset as u32,
-                idx,
-            ],
-        });
-        triangle_count += u64::from(slice.index_count / 3);
-    }
-    *prev_models = next_prev;
-    (instances, triangle_count)
-}
-
 pub(crate) fn upload_particle_bursts(
     dev: &ash::Device,
     ssbo: &crate::rhi_vk::resources::GpuBuffer,

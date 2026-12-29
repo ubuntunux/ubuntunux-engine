@@ -63,6 +63,51 @@ fn default_height() -> u32 {
     720
 }
 
+/// Additive-only graphics preset & post-fx options stored in `options.json`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct GraphicsOptionsConfig {
+    pub quality_preset: String,
+    pub enable_pcss: bool,
+    pub enable_dpsm: bool,
+    pub enable_ocean: bool,
+    pub enable_clouds: bool,
+    pub enable_volumetric_fog: bool,
+    pub enable_gtao: bool,
+    pub enable_ssr: bool,
+    pub enable_ssgi: bool,
+    pub enable_bloom: bool,
+    pub enable_dof: bool,
+    pub enable_motion_blur: bool,
+    pub enable_outline: bool,
+    pub enable_retro_16bit: bool,
+    pub tonemap: String,
+    pub lut_preset: String,
+}
+
+impl Default for GraphicsOptionsConfig {
+    fn default() -> Self {
+        Self {
+            quality_preset: "ultra".to_owned(),
+            enable_pcss: true,
+            enable_dpsm: true,
+            enable_ocean: true,
+            enable_clouds: true,
+            enable_volumetric_fog: true,
+            enable_gtao: true,
+            enable_ssr: true,
+            enable_ssgi: true,
+            enable_bloom: true,
+            enable_dof: true,
+            enable_motion_blur: true,
+            enable_outline: true,
+            enable_retro_16bit: false,
+            tonemap: "agx_punchy".to_owned(),
+            lut_preset: "vibrant".to_owned(),
+        }
+    }
+}
+
 /// Forward/backward-compatible user options DTO.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -78,6 +123,7 @@ pub struct UserOptionsConfig {
     pub vsync: bool,
     pub window_width: u32,
     pub window_height: u32,
+    pub graphics: GraphicsOptionsConfig,
     #[serde(flatten)]
     pub unknown_fields: BTreeMap<String, serde_json::Value>,
 }
@@ -96,6 +142,7 @@ impl Default for UserOptionsConfig {
             vsync: default_true(),
             window_width: default_width(),
             window_height: default_height(),
+            graphics: GraphicsOptionsConfig::default(),
             unknown_fields: BTreeMap::new(),
         }
     }

@@ -214,9 +214,9 @@ pub(crate) fn record_postfx_tail(
     let e_pc = [
         disp_s[0],
         disp_s[1],
-        0.36,
+        0.18,
         0.35,
-        3.0,
+        2.5,
         0.35,
         if cfg.tonemap.use_auto_exposure {
             1.0

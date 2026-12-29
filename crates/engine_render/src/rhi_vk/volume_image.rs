@@ -25,9 +25,28 @@ impl GpuImage3D {
         depth: u32,
         usage: vk::ImageUsageFlags,
     ) -> Result<Self, RenderError> {
+        Self::create_with_format(
+            ctx,
+            width,
+            height,
+            depth,
+            vk::Format::R16G16B16A16_SFLOAT,
+            usage,
+        )
+    }
+
+    #[allow(unsafe_code)]
+    pub fn create_with_format(
+        ctx: &VkContext,
+        width: u32,
+        height: u32,
+        depth: u32,
+        format: vk::Format,
+        usage: vk::ImageUsageFlags,
+    ) -> Result<Self, RenderError> {
         let info = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_3D)
-            .format(vk::Format::R16G16B16A16_SFLOAT)
+            .format(format)
             .extent(vk::Extent3D {
                 width: width.max(1),
                 height: height.max(1),
@@ -61,7 +80,7 @@ impl GpuImage3D {
                 &vk::ImageViewCreateInfo::default()
                     .image(image)
                     .view_type(vk::ImageViewType::TYPE_3D)
-                    .format(vk::Format::R16G16B16A16_SFLOAT)
+                    .format(format)
                     .subresource_range(vk::ImageSubresourceRange {
                         aspect_mask: vk::ImageAspectFlags::COLOR,
                         base_mip_level: 0,

@@ -1,83 +1,68 @@
-//! Unified real-time Full Graphics Pipeline runtime owned by `VkRenderer` when enabled.
+//! Unified real-time `StoneAge Ultra` Full Graphics Pipeline runtime owned by `VkRenderer`.
 
-use crate::capture::compute_camera_relative_matrices;
-use crate::font::DynamicFontAtlas;
-use crate::passes::{DebugWireVertex, DeferredLightingUniform, FxVertex, GpuParticleState};
+use crate::assets_skinned::CpuSkinnedMeshData;
 use crate::procedural::build_procedural_box_mesh;
 use crate::rhi::{CpuMeshData, CpuTextureData, MaterialParams, RenderError};
 use crate::rhi_vk::arena::{GeometryArena, MeshArenaSlice};
 use crate::rhi_vk::bindless::{
-    GlobalBindlessTable, GlobalFrameUniform, MaterialDataGpu, SHADING_DEFAULT_LIT, as_pod_bytes,
+    GlobalBindlessTable, MaterialDataGpu, SHADING_DEFAULT_LIT, as_pod_bytes,
 };
 use crate::rhi_vk::context::VkContext;
-use crate::rhi_vk::deferred_setup::GiCameraUbo;
-use crate::rhi_vk::env_scene_setup::SkyCompositeUniform;
-use crate::rhi_vk::full_gfx_defaults::{
-    MAX_PARTICLES, build_ambient_embers, build_aura_ribbon_verts, build_instance_list,
-    default_arena_decals, default_forge_lights, init_hud_atlas, rebuild_overlay_mesh,
-    upload_particle_bursts,
+use crate::rhi_vk::full_gfx_config::{
+    FullGraphicsFrameStats, FullGraphicsRuntimeConfig, SurfaceArchetype,
+};
+use crate::rhi_vk::full_gfx_defaults::MAX_PARTICLES;
+use crate::rhi_vk::full_gfx_frame_prep::{
+    FullGfxFxUi, prepare_camera_frame, upload_frame_uniforms, upload_overlays_and_fx,
 };
 use crate::rhi_vk::full_gfx_record::{FullGfxRecordArgs, record_full_gfx_frame};
-use crate::rhi_vk::full_gfx_setup::{
-    FULL_GFX_MAX_DECALS, FULL_GFX_MAX_INSTANCES, FULL_GFX_MAX_LIGHTS, FullGraphicsTargets,
-};
+use crate::rhi_vk::full_gfx_setup::{FULL_GFX_MAX_INSTANCES, FullGraphicsTargets};
 use crate::rhi_vk::full_gfx_types::{
-    FullGfxOutput, FullGraphicsFrameExtras, FullGraphicsShaderBlobs, cols_to_mat4,
-    default_all_enabled_gi_config, default_all_enabled_postfx_config,
-    extract_frustum_planes_lh_rev_z, mat4_to_cols,
+    FullGfxOutput, FullGraphicsFrameExtras, FullGraphicsShaderBlobs, gi_config_from_runtime,
+    mat4_to_cols, postfx_config_from_runtime,
 };
+use crate::rhi_vk::full_gfx_upload::{RegisteredMatEntry, build_archetype_instances};
 use crate::rhi_vk::gbuffer_targets::GBufferPipeline;
-use crate::rhi_vk::ibl_probe::DynamicCubemapIbl;
-use crate::rhi_vk::overlay_setup::{DebugWireGpuPipe, Sprite2dGpuPipe};
-use crate::rhi_vk::particles_setup::{FxTranslucentPipe, ParticleComputePipe};
+use crate::rhi_vk::ibl_probe_ultra::UltraIblProbe;
 use crate::rhi_vk::profiler::VkGpuProfiler;
 use crate::rhi_vk::resources::{GpuBuffer, GpuImage};
-use crate::sprite2d::Sprite2dVertex;
-use crate::upscaler::halton_2_3_jitter_ndc;
+use crate::rhi_vk::shadow_pass::ShadowAtlasPass;
+use crate::rhi_vk::skinned_arena::SkinnedGeometryArena;
 use ash::vk;
 use core_ids::AssetGuid;
-use core_math::{Vec3, safe_normalize};
 use core_schema::RenderFramePacket;
 use std::collections::BTreeMap;
 
-const MAX_RIBBON_VERTS: usize = 1024;
-const MAX_UI_VERTS: usize = 4096;
-const MAX_UI_INDICES: usize = 6144;
-const MAX_WIRE_VERTS: usize = 2048;
-const MAX_MATERIALS: usize = 128;
+const MAX_MATERIALS: usize = 256;
+const MAX_BONES: usize = 256;
 
 pub(crate) struct FullGraphicsRuntime {
     blobs: FullGraphicsShaderBlobs,
+    config: FullGraphicsRuntimeConfig,
+    last_stats: FullGraphicsFrameStats,
     bindless: GlobalBindlessTable,
     arena: GeometryArena,
-    gbuf_pipe: GBufferPipeline,
-    ibl: DynamicCubemapIbl,
-    particle_pipe: ParticleComputePipe,
-    fx_pipe_hdr: FxTranslucentPipe,
-    particle_ssbo: GpuBuffer,
-    particle_vbo: GpuBuffer,
-    ribbon_vbo: GpuBuffer,
-    sprite_pipe: Sprite2dGpuPipe,
-    wire_pipe: DebugWireGpuPipe,
-    ui_atlas: GpuImage,
-    ui_vbo: GpuBuffer,
-    ui_ibo: GpuBuffer,
-    wire_vbo: GpuBuffer,
+    skinned_arena: SkinnedGeometryArena,
+    shadow_indirect_buf: GpuBuffer,
+    gbuf_pipes: [GBufferPipeline; SurfaceArchetype::GBUFFER_COUNT],
+    shadow: ShadowAtlasPass,
+    ibl: UltraIblProbe,
+    fx_ui: FullGfxFxUi,
     t: FullGraphicsTargets,
     mesh_slices: BTreeMap<AssetGuid, MeshArenaSlice>,
+    skinned_slices: BTreeMap<AssetGuid, MeshArenaSlice>,
     tex_slots: BTreeMap<AssetGuid, u32>,
     tex_images: Vec<GpuImage>,
-    mat_slots: BTreeMap<AssetGuid, (u32, MaterialParams, Option<AssetGuid>)>,
+    mat_slots: BTreeMap<AssetGuid, RegisteredMatEntry>,
     mat_list: Vec<MaterialDataGpu>,
     fallback_mesh_slice: MeshArenaSlice,
     fallback_mat_slot: u32,
     prev_view_proj: Option<[[f32; 4]; 4]>,
     prev_models: BTreeMap<u64, [[f32; 4]; 4]>,
+    prev_bones: Vec<[[f32; 4]; 4]>,
     frame_index: u64,
     burst_cursor: usize,
     extras: FullGraphicsFrameExtras,
-    font_atlas: Option<DynamicFontAtlas>,
-    white_uv: [f32; 4],
 }
 
 impl FullGraphicsRuntime {
@@ -88,79 +73,84 @@ impl FullGraphicsRuntime {
         blobs: FullGraphicsShaderBlobs,
     ) -> Result<Self, RenderError> {
         let dev = &ctx.device;
-        let bindless = GlobalBindlessTable::create(ctx, FULL_GFX_MAX_INSTANCES, MAX_MATERIALS, 64)?;
-        let arena = GeometryArena::create(ctx, 262_144, 524_288)?;
-        let gbuf_pipe = GBufferPipeline::create(dev, bindless.set_layout, &blobs.gbuffer_standard)?;
-        let ibl = DynamicCubemapIbl::create(
-            ctx,
-            64,
-            32,
-            64,
-            &blobs.blend_cube_spv,
-            "main",
-            &blobs.convolve_cube_spv,
-            "main",
-            &blobs.prefilter_cube_spv,
-            "main",
-        )?;
-        let t = FullGraphicsTargets::create(ctx, disp_w, disp_h, &ibl, &blobs)?;
+        let config = FullGraphicsRuntimeConfig::ultra();
+        let bindless =
+            GlobalBindlessTable::create(ctx, FULL_GFX_MAX_INSTANCES, MAX_MATERIALS, MAX_BONES)?;
+        let mut arena = GeometryArena::create(ctx, 524_288, 1_048_576)?;
+        let skinned_arena = SkinnedGeometryArena::create(ctx, 131_072, 262_144)?;
 
         let host = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
-        let particle_pipe = ParticleComputePipe::create(dev, &blobs.particle_sim_spv)?;
-        let fx_pipe_hdr = FxTranslucentPipe::create_with_format(
-            dev,
-            &blobs.fx_translucent,
-            vk::Format::R16G16B16A16_SFLOAT,
-        )?;
-        let particle_ssbo = GpuBuffer::create(
+        let shadow_indirect_buf = GpuBuffer::create(
             ctx,
-            (MAX_PARTICLES * std::mem::size_of::<GpuParticleState>()) as u64,
-            vk::BufferUsageFlags::STORAGE_BUFFER,
+            (FULL_GFX_MAX_INSTANCES * std::mem::size_of::<vk::DrawIndexedIndirectCommand>()) as u64,
+            vk::BufferUsageFlags::INDIRECT_BUFFER,
             host,
         )?;
-        let particle_vbo = GpuBuffer::create(
+        let gbuf_pipes = [
+            GBufferPipeline::create_static_attrs(
+                dev,
+                bindless.set_layout,
+                &blobs.gbuffer_standard,
+                vk::CullModeFlags::BACK,
+                3,
+            )?,
+            GBufferPipeline::create_skinned(dev, bindless.set_layout, &blobs.gbuffer_skinned)?,
+            GBufferPipeline::create_static_attrs(
+                dev,
+                bindless.set_layout,
+                &blobs.gbuffer_face,
+                vk::CullModeFlags::BACK,
+                3,
+            )?,
+            GBufferPipeline::create_static_attrs(
+                dev,
+                bindless.set_layout,
+                &blobs.gbuffer_foliage,
+                vk::CullModeFlags::NONE,
+                3,
+            )?,
+            GBufferPipeline::create_static_attrs(
+                dev,
+                bindless.set_layout,
+                &blobs.gbuffer_landscape,
+                vk::CullModeFlags::BACK,
+                4,
+            )?,
+            GBufferPipeline::create_static_attrs(
+                dev,
+                bindless.set_layout,
+                &blobs.gbuffer_triplanar,
+                vk::CullModeFlags::BACK,
+                2,
+            )?,
+        ];
+        let shadow = ShadowAtlasPass::create(
             ctx,
-            (MAX_PARTICLES * 6 * std::mem::size_of::<FxVertex>()) as u64,
-            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::VERTEX_BUFFER,
-            vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            bindless.set_layout,
+            &blobs.shadow_depth,
+            &blobs.shadow_depth_skinned,
         )?;
-        let seed = build_ambient_embers();
-        particle_ssbo.write_bytes(dev, as_pod_bytes(&seed))?;
-        particle_pipe.bind_buffers(dev, particle_ssbo.buffer, particle_vbo.buffer);
+        let ibl = UltraIblProbe::create(
+            ctx,
+            &blobs.sky_cubemap_gen_spv,
+            &blobs.convolve_cube_spv,
+            &blobs.prefilter_cube_spv,
+            &blobs.brdf_lut_spv,
+        )?;
+        let mut t = FullGraphicsTargets::create(
+            ctx,
+            disp_w,
+            disp_h,
+            config.render_scale,
+            bindless.set_layout,
+            bindless.instance_ssbo.buffer,
+            &shadow,
+            &ibl,
+            &blobs,
+        )?;
+        t.ultra.select_lut(dev, &t.fx, config.lut_preset);
+        let fx_ui = FullGfxFxUi::create(ctx, &blobs)?;
 
-        let ribbon_vbo = GpuBuffer::create(
-            ctx,
-            (MAX_RIBBON_VERTS * std::mem::size_of::<FxVertex>()) as u64,
-            vk::BufferUsageFlags::VERTEX_BUFFER,
-            host,
-        )?;
-
-        let sprite_pipe = Sprite2dGpuPipe::create(ctx, &blobs.sprite_2d)?;
-        let wire_pipe = DebugWireGpuPipe::create(dev, &blobs.debug_wire)?;
-        let ui_vbo = GpuBuffer::create(
-            ctx,
-            (MAX_UI_VERTS * std::mem::size_of::<Sprite2dVertex>()) as u64,
-            vk::BufferUsageFlags::VERTEX_BUFFER,
-            host,
-        )?;
-        let ui_ibo = GpuBuffer::create(
-            ctx,
-            (MAX_UI_INDICES * std::mem::size_of::<u32>()) as u64,
-            vk::BufferUsageFlags::INDEX_BUFFER,
-            host,
-        )?;
-        let wire_vbo = GpuBuffer::create(
-            ctx,
-            (MAX_WIRE_VERTS * std::mem::size_of::<DebugWireVertex>()) as u64,
-            vk::BufferUsageFlags::VERTEX_BUFFER,
-            host,
-        )?;
-
-        let (font_atlas, white_uv, init_atlas_tex) = init_hud_atlas();
-        let ui_atlas = GpuImage::upload_texture(ctx, &init_atlas_tex)?;
-        sprite_pipe.bind_atlas(dev, ui_atlas.view);
-
-        let mut arena = arena;
         let fallback_mesh_slice =
             arena.append_mesh(ctx, &build_procedural_box_mesh([0.5, 0.5, 0.5], 0.5))?;
         let mat_list = vec![MaterialDataGpu {
@@ -171,23 +161,19 @@ impl FullGraphicsRuntime {
 
         Ok(Self {
             blobs,
+            config,
+            last_stats: FullGraphicsFrameStats::default(),
             bindless,
             arena,
-            gbuf_pipe,
+            skinned_arena,
+            shadow_indirect_buf,
+            gbuf_pipes,
+            shadow,
             ibl,
-            particle_pipe,
-            fx_pipe_hdr,
-            particle_ssbo,
-            particle_vbo,
-            ribbon_vbo,
-            sprite_pipe,
-            wire_pipe,
-            ui_atlas,
-            ui_vbo,
-            ui_ibo,
-            wire_vbo,
+            fx_ui,
             t,
             mesh_slices: BTreeMap::new(),
+            skinned_slices: BTreeMap::new(),
             tex_slots: BTreeMap::new(),
             tex_images: Vec::new(),
             mat_slots: BTreeMap::new(),
@@ -196,12 +182,54 @@ impl FullGraphicsRuntime {
             fallback_mat_slot: 0,
             prev_view_proj: None,
             prev_models: BTreeMap::new(),
+            prev_bones: Vec::new(),
             frame_index: 0,
             burst_cursor: 0,
             extras: FullGraphicsFrameExtras::default(),
-            font_atlas,
-            white_uv,
         })
+    }
+
+    pub(crate) fn config(&self) -> &FullGraphicsRuntimeConfig {
+        &self.config
+    }
+
+    pub(crate) fn stats(&self) -> FullGraphicsFrameStats {
+        self.last_stats.clone()
+    }
+
+    pub(crate) fn set_config(
+        &mut self,
+        ctx: &VkContext,
+        cfg: FullGraphicsRuntimeConfig,
+    ) -> Result<(), RenderError> {
+        let scale_changed = (cfg.render_scale - self.config.render_scale).abs() > 0.01;
+        let lut_changed = cfg.lut_preset != self.config.lut_preset;
+        self.config = cfg;
+        if scale_changed {
+            let (dw, dh) = (self.t.disp_w, self.t.disp_h);
+            ctx.wait_idle();
+            let new_t = FullGraphicsTargets::create(
+                ctx,
+                dw,
+                dh,
+                self.config.render_scale,
+                self.bindless.set_layout,
+                self.bindless.instance_ssbo.buffer,
+                &self.shadow,
+                &self.ibl,
+                &self.blobs,
+            )?;
+            let mut old_t = std::mem::replace(&mut self.t, new_t);
+            old_t.destroy(&ctx.device);
+            self.prev_view_proj = None;
+            self.frame_index = 0;
+        }
+        if lut_changed || scale_changed {
+            self.t
+                .ultra
+                .select_lut(&ctx.device, &self.t.fx, self.config.lut_preset);
+        }
+        Ok(())
     }
 
     pub(crate) fn set_extras(&mut self, extras: FullGraphicsFrameExtras) {
@@ -216,6 +244,17 @@ impl FullGraphicsRuntime {
     ) -> Result<(), RenderError> {
         let slice = self.arena.append_mesh(ctx, mesh)?;
         self.mesh_slices.insert(guid, slice);
+        Ok(())
+    }
+
+    pub(crate) fn register_skinned_mesh(
+        &mut self,
+        ctx: &VkContext,
+        guid: AssetGuid,
+        mesh: &CpuSkinnedMeshData,
+    ) -> Result<(), RenderError> {
+        let slice = self.skinned_arena.append_mesh(ctx, mesh)?;
+        self.skinned_slices.insert(guid, slice);
         Ok(())
     }
 
@@ -235,10 +274,9 @@ impl FullGraphicsRuntime {
             s
         };
         self.tex_images.push(gpu);
-        // Keep any materials referencing this guid synced.
-        for (mat_idx, _, tex_opt) in self.mat_slots.values() {
-            if *tex_opt == Some(guid)
-                && let Some(m) = self.mat_list.get_mut(*mat_idx as usize)
+        for entry in self.mat_slots.values() {
+            if entry.albedo_tex == Some(guid)
+                && let Some(m) = self.mat_list.get_mut(entry.slot as usize)
             {
                 m.textures_0[0] = slot;
             }
@@ -250,14 +288,13 @@ impl FullGraphicsRuntime {
         &mut self,
         guid: AssetGuid,
         params: MaterialParams,
-        albedo_texture: Option<AssetGuid>,
+        albedo_tex: Option<AssetGuid>,
     ) {
-        let tex_slot = albedo_texture
+        let tex_slot = albedo_tex
             .and_then(|t| self.tex_slots.get(&t).copied())
             .unwrap_or(0);
         let gpu_mat = MaterialDataGpu {
             base_color_factor: params.base_color_factor,
-            emissive_factor_intensity: [0.0, 0.0, 0.0, 0.0],
             pbr_shading: [
                 params.roughness.clamp(0.04, 1.0),
                 params.metallic.clamp(0.0, 1.0),
@@ -267,17 +304,38 @@ impl FullGraphicsRuntime {
             textures_0: [tex_slot, 1, 2, 0],
             ..MaterialDataGpu::default()
         };
-        if let Some((slot, p_ref, t_ref)) = self.mat_slots.get_mut(&guid) {
-            *p_ref = params;
-            *t_ref = albedo_texture;
-            if let Some(m) = self.mat_list.get_mut(*slot as usize) {
+        self.register_material_ex(guid, gpu_mat, SurfaceArchetype::Standard, albedo_tex);
+    }
+
+    pub(crate) fn register_material_ex(
+        &mut self,
+        guid: AssetGuid,
+        gpu_mat: MaterialDataGpu,
+        archetype: SurfaceArchetype,
+        albedo_tex: Option<AssetGuid>,
+    ) {
+        if let Some(entry) = self.mat_slots.get_mut(&guid) {
+            entry.archetype = archetype;
+            entry.albedo_tex = albedo_tex;
+            if let Some(m) = self.mat_list.get_mut(entry.slot as usize) {
                 *m = gpu_mat;
             }
         } else if self.mat_list.len() < MAX_MATERIALS {
             let slot = self.mat_list.len() as u32;
             self.mat_list.push(gpu_mat);
-            self.mat_slots.insert(guid, (slot, params, albedo_texture));
+            self.mat_slots.insert(
+                guid,
+                RegisteredMatEntry {
+                    slot,
+                    archetype,
+                    albedo_tex,
+                },
+            );
         }
+    }
+
+    pub(crate) fn resolve_texture_slot(&self, guid: AssetGuid) -> u32 {
+        self.tex_slots.get(&guid).copied().unwrap_or(0)
     }
 
     pub(crate) fn resize(
@@ -292,14 +350,27 @@ impl FullGraphicsRuntime {
             return Ok(());
         }
         ctx.wait_idle();
-        let new_t = FullGraphicsTargets::create(ctx, w, h, &self.ibl, &self.blobs)?;
+        let new_t = FullGraphicsTargets::create(
+            ctx,
+            w,
+            h,
+            self.config.render_scale,
+            self.bindless.set_layout,
+            self.bindless.instance_ssbo.buffer,
+            &self.shadow,
+            &self.ibl,
+            &self.blobs,
+        )?;
         let mut old_t = std::mem::replace(&mut self.t, new_t);
         old_t.destroy(&ctx.device);
+        self.t
+            .ultra
+            .select_lut(&ctx.device, &self.t.fx, self.config.lut_preset);
         self.prev_view_proj = None;
+        self.frame_index = 0;
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_frame(
         &mut self,
         ctx: &VkContext,
@@ -308,46 +379,24 @@ impl FullGraphicsRuntime {
         packet: &RenderFramePacket,
         output: FullGfxOutput,
     ) -> Result<(usize, u64), RenderError> {
+        let dev = &ctx.device;
         let (iw, ih) = (self.t.int_w, self.t.int_h);
-        let aspect = (iw as f32) / (ih as f32);
-        let (view, unjittered_vp) = compute_camera_relative_matrices(&packet.camera, Some(aspect));
-        let jitter_ndc = halton_2_3_jitter_ndc(self.frame_index as u32, iw, ih);
-        let mut jittered_vp = unjittered_vp;
-        for c in 0..4 {
-            jittered_vp[(0, c)] += jitter_ndc[0] * jittered_vp[(3, c)];
-            jittered_vp[(1, c)] += jitter_ndc[1] * jittered_vp[(3, c)];
-        }
-
-        let vp_cols = mat4_to_cols(&jittered_vp);
-        let prev_vp_cols = self.prev_view_proj.unwrap_or(vp_cols);
-        self.prev_view_proj = Some(vp_cols);
-        let inv_vp_cols = jittered_vp
-            .try_inverse()
-            .map(|m| mat4_to_cols(&m))
-            .unwrap_or_else(|| mat4_to_cols(&nalgebra::Matrix4::identity()));
-        let frustum_planes = extract_frustum_planes_lh_rev_z(&unjittered_vp);
-
-        let sun = safe_normalize(&packet.environment.sun_direction);
-        let moon = safe_normalize(&Vec3::new(-sun.x, (-sun.y).max(0.18), -sun.z));
         let cam_pos = packet.camera.position;
         let time_sec = self.extras.time_sec + (self.frame_index as f32) * (1.0 / 60.0);
-        let tod = packet.environment.time_of_day_hours;
-        let sky_blend_ratio = ((tod - 12.0).abs() / 12.0).clamp(0.0, 1.0);
+        let cp = prepare_camera_frame(
+            packet,
+            &self.config,
+            &mut self.prev_view_proj,
+            iw,
+            ih,
+            self.frame_index,
+            time_sec,
+        );
 
-        let frame_ubo = GlobalFrameUniform {
-            view_proj_cam_rel: vp_cols,
-            prev_view_proj_cam_rel: prev_vp_cols,
-            view_cam_rel: mat4_to_cols(&view),
-            sun_dir_intensity: [sun.x, sun.y, sun.z, packet.environment.sun_intensity],
-            camera_world_pos_time: [cam_pos.x, cam_pos.y, cam_pos.z, time_sec],
-            jitter_curr_prev: [jitter_ndc[0], jitter_ndc[1], 0.0, 0.0],
-            wind_dir_strength: [0.82, 0.0, 0.56, 0.14],
-            screen_size_inv: [iw as f32, ih as f32, 1.0 / iw as f32, 1.0 / ih as f32],
-        };
-
-        let (instances, triangle_count) = build_instance_list(
+        let bucketed = build_archetype_instances(
             &packet.opaque_draws,
             &self.mesh_slices,
+            &self.skinned_slices,
             &self.mat_slots,
             &mut self.prev_models,
             self.fallback_mesh_slice,
@@ -355,194 +404,100 @@ impl FullGraphicsRuntime {
             cam_pos,
             FULL_GFX_MAX_INSTANCES,
         );
-        let draw_count = instances.len();
+        let draw_count = bucketed.instances.len();
+        if draw_count > 0 {
+            self.shadow_indirect_buf
+                .write_bytes(dev, as_pod_bytes(&bucketed.indirect_cmds))?;
+        }
+
         let identity = mat4_to_cols(&nalgebra::Matrix4::identity());
         let bones: Vec<[[f32; 4]; 4]> = if packet.skin_matrices.is_empty() {
             vec![identity]
         } else {
-            packet.skin_matrices.iter().copied().take(64).collect()
+            packet
+                .skin_matrices
+                .iter()
+                .copied()
+                .take(MAX_BONES)
+                .collect()
+        };
+        let prev_bones = if self.prev_bones.len() == bones.len() {
+            &self.prev_bones
+        } else {
+            &bones
         };
         self.bindless.upload_frame_data(
             ctx,
-            &frame_ubo,
-            &instances,
+            &cp.frame_ubo,
+            &bucketed.instances,
             &self.mat_list,
             &bones,
-            &bones,
+            prev_bones,
+        )?;
+        self.prev_bones = bones;
+
+        let prep = upload_frame_uniforms(
+            dev,
+            &self.t,
+            &self.shadow,
+            &self.config,
+            &self.extras,
+            packet,
+            &cp.frame_ubo,
+            cp.vp_cols,
+            cp.prev_vp_cols,
+            cp.inv_vp_cols,
+            cp.inv_proj_cols,
+            cp.frustum_planes,
+            cp.sun,
+            cp.moon,
+            cam_pos,
+            time_sec,
+            self.frame_index,
+        )?;
+        let ov = upload_overlays_and_fx(
+            ctx,
+            &mut self.extras,
+            packet,
+            &self.fx_ui.particle_ssbo,
+            &mut self.burst_cursor,
+            &self.fx_ui.ribbon_vbo,
+            &mut self.fx_ui.font_atlas,
+            &mut self.fx_ui.white_uv,
+            &self.fx_ui.sprite_pipe,
+            &mut self.fx_ui.ui_atlas,
+            &self.fx_ui.ui_vbo,
+            &self.fx_ui.ui_ibo,
+            &self.fx_ui.wire_vbo,
+            cam_pos,
+            time_sec,
         )?;
 
-        // Decals & dynamic lights (default arena forge lights + runes when caller didn't override).
-        let dev = &ctx.device;
-        let decals = if self.extras.decals.is_empty() {
-            default_arena_decals(cam_pos)
-        } else {
-            self.extras.decals.clone()
-        };
-        let lights = if self.extras.lights.is_empty() {
-            default_forge_lights(cam_pos, time_sec)
-        } else {
-            self.extras.lights.clone()
-        };
-        let decal_count = decals.len().min(FULL_GFX_MAX_DECALS);
-        let light_count = lights.len().min(FULL_GFX_MAX_LIGHTS);
-        self.t
-            .deferred
-            .decal_cam_ubo
-            .write_bytes(dev, as_pod_bytes(&inv_vp_cols))?;
-        if decal_count > 0 {
-            self.t
-                .deferred
-                .decal_ssbo
-                .write_bytes(dev, as_pod_bytes(&decals[..decal_count]))?;
-        }
-        let gi_cam = GiCameraUbo {
-            view_cam_rel: frame_ubo.view_cam_rel,
-            inv_view_proj_cam_rel: inv_vp_cols,
-            view_proj_cam_rel: vp_cols,
-        };
-        self.t
-            .deferred
-            .gi_cam_ubo
-            .write_bytes(dev, as_pod_bytes(std::slice::from_ref(&gi_cam)))?;
-        let lit_ubo = DeferredLightingUniform {
-            view_proj_cam_rel: vp_cols,
-            inv_view_proj_cam_rel: inv_vp_cols,
-            sun_dir_intensity: [
-                sun.x,
-                sun.y,
-                sun.z,
-                packet.environment.sun_intensity.max(1.35),
-            ],
-            sun_color_exposure: [1.0, 0.90, 0.74, 0.92],
-            moon_dir_intensity: [moon.x, moon.y, moon.z, 0.35],
-            moon_color_ibl: [0.46, 0.60, 0.95, 0.55],
-            screen_size_inv: frame_ubo.screen_size_inv,
-            gi_flags: [1.0, 0.85, 0.55, 1.8],
-            light_count: light_count as u32,
-            enable_contact_shadow: 1,
-            debug_view: 0,
-            pad: 0,
-        };
-        self.t
-            .deferred
-            .lit_ubo
-            .write_bytes(dev, as_pod_bytes(std::slice::from_ref(&lit_ubo)))?;
-        if light_count > 0 {
-            self.t
-                .deferred
-                .light_ssbo
-                .write_bytes(dev, as_pod_bytes(&lights[..light_count]))?;
-        }
-
-        let sky_ubo = SkyCompositeUniform {
-            inv_view_proj_cam_rel: inv_vp_cols,
-            sun_dir_intensity: [
-                sun.x,
-                sun.y,
-                sun.z,
-                packet.environment.sun_intensity.max(1.35),
-            ],
-            moon_dir_intensity: [moon.x, moon.y, moon.z, 0.42],
-            sky_params: [0.48, 0.88, time_sec, 1.0],
-            screen_size_inv: frame_ubo.screen_size_inv,
-            camera_params: [
-                packet.camera.near.max(0.05),
-                packet.camera.far.max(100.0),
-                0.0025,
-                0.76,
-            ],
-        };
-        self.t
-            .fx
-            .sky_ubo
-            .write_bytes(dev, as_pod_bytes(std::slice::from_ref(&sky_ubo)))?;
-
-        if !self.extras.particle_bursts.is_empty() {
-            let bursts = std::mem::take(&mut self.extras.particle_bursts);
-            upload_particle_bursts(
-                dev,
-                &self.particle_ssbo,
-                bursts,
-                &mut self.burst_cursor,
-                cam_pos,
-            );
-        }
-
-        // Combine ambient golden aura ribbon with live `CosmeticWorld` weapon trail.
-        let mut ribbon = build_aura_ribbon_verts(cam_pos, time_sec);
-        ribbon.extend_from_slice(&self.extras.custom_ribbon_verts);
-        let ribbon_count = ribbon.len().min(MAX_RIBBON_VERTS);
-        if ribbon_count > 0 {
-            self.ribbon_vbo
-                .write_bytes(dev, as_pod_bytes(&ribbon[..ribbon_count]))?;
-        }
-
-        // Build native 1.0x UI + Korean `swash` HUD.
-        let mut ui_idx_count = 0u32;
-        let (verts, indices, new_tex) = rebuild_overlay_mesh(
-            self.font_atlas.as_mut(),
-            &mut self.white_uv,
-            &self.extras.hud_title,
-            &self.extras.hud_subline,
-            &self.extras.extra_hud_labels,
-            &packet.ui_primitives,
-            &packet.sprites_2d,
-        );
-        if let Some(tex) = new_tex {
-            let gpu = GpuImage::upload_texture(ctx, &tex)?;
-            self.sprite_pipe.bind_atlas(dev, gpu.view);
-            let mut old = std::mem::replace(&mut self.ui_atlas, gpu);
-            old.destroy(dev);
-        }
-        let vc = verts.len().min(MAX_UI_VERTS);
-        let ic = indices.len().min(MAX_UI_INDICES);
-        if vc > 0 && ic > 0 {
-            self.ui_vbo.write_bytes(dev, as_pod_bytes(&verts[..vc]))?;
-            self.ui_ibo.write_bytes(dev, as_pod_bytes(&indices[..ic]))?;
-            ui_idx_count = ic as u32;
-        }
-        let wire_count = self.extras.debug_wires.len().min(MAX_WIRE_VERTS);
-        if wire_count > 0 {
-            self.wire_vbo
-                .write_bytes(dev, as_pod_bytes(&self.extras.debug_wires[..wire_count]))?;
-        }
-
-        // Derive camera right/up vectors from view matrix for particle billboards.
-        let cam_right = [view.m11, view.m12, view.m13];
-        let cam_up = [view.m21, view.m22, view.m23];
-        let sun_clip = cols_to_mat4(&vp_cols)
-            * nalgebra::Vector4::new(sun.x * 50.0, sun.y * 50.0, sun.z * 50.0, 1.0);
-        let sun_uv = if sun_clip.w > 0.01 {
-            [
-                (sun_clip.x / sun_clip.w * 0.5 + 0.5).clamp(0.0, 1.0),
-                (sun_clip.y / sun_clip.w * 0.5 + 0.5).clamp(0.0, 1.0),
-            ]
-        } else {
-            [0.72, 0.24]
-        };
-        let gi_cfg = default_all_enabled_gi_config();
-        let postfx_cfg = default_all_enabled_postfx_config(sun_uv);
-
+        let gi_cfg = gi_config_from_runtime(&self.config);
+        let postfx_cfg = postfx_config_from_runtime(&self.config, cp.sun_uv);
         let args = FullGfxRecordArgs {
             inst_count: draw_count as u32,
-            decal_count: decal_count as u32,
-            frustum_planes,
-            near_plane: packet.camera.near.max(0.05),
+            gbuffer_buckets: bucketed.gbuffer_buckets,
+            water_range: bucketed.water_range,
+            translucent_range: bucketed.translucent_range,
+            decal_count: prep.decal_count,
             frame_index: self.frame_index as u32,
-            sky_blend_ratio,
-            sun_dir: [sun.x, sun.y, sun.z],
-            moon_dir: [moon.x, moon.y, moon.z],
+            sun_dir: [cp.sun.x, cp.sun.y, cp.sun.z],
+            sun_intensity: packet.environment.sun_intensity.max(1.35),
+            moon_dir: [cp.moon.x, cp.moon.y, cp.moon.z],
             time_sec,
-            cam_right,
-            cam_up,
-            view_proj_cam_rel: vp_cols,
+            cam_right: [cp.view.m11, cp.view.m12, cp.view.m13],
+            cam_up: [cp.view.m21, cp.view.m22, cp.view.m23],
+            view_proj_cam_rel: cp.vp_cols,
             particle_count: MAX_PARTICLES as u32,
-            ribbon_vert_count: ribbon_count as u32,
-            ui_idx_count,
-            wire_vert_count: wire_count as u32,
-            jitter_ndc,
+            ribbon_vert_count: ov.ribbon_count,
+            ui_idx_count: ov.ui_idx_count,
+            wire_vert_count: ov.wire_count,
+            jitter_ndc: cp.jitter_ndc,
             gi_cfg: &gi_cfg,
             postfx_cfg: &postfx_cfg,
+            runtime_cfg: &self.config,
+            shadow_uniform: &prep.shadow_uniform,
         };
         record_full_gfx_frame(
             dev,
@@ -551,47 +506,64 @@ impl FullGraphicsRuntime {
             &mut self.t,
             &self.bindless,
             &self.arena,
-            &self.gbuf_pipe,
-            &self.ibl,
-            &self.particle_pipe,
-            &self.fx_pipe_hdr,
-            self.particle_vbo.buffer,
-            self.ribbon_vbo.buffer,
-            &self.sprite_pipe,
-            &self.wire_pipe,
-            self.ui_vbo.buffer,
-            self.ui_ibo.buffer,
-            self.wire_vbo.buffer,
+            &self.skinned_arena,
+            self.shadow_indirect_buf.buffer,
+            &self.gbuf_pipes,
+            &self.shadow,
+            &mut self.ibl,
+            &self.fx_ui.particle_pipe,
+            &self.fx_ui.fx_pipe_hdr,
+            self.fx_ui.particle_vbo.buffer,
+            self.fx_ui.ribbon_vbo.buffer,
+            &self.fx_ui.sprite_pipe,
+            &self.fx_ui.wire_pipe,
+            self.fx_ui.ui_vbo.buffer,
+            self.fx_ui.ui_ibo.buffer,
+            self.fx_ui.wire_vbo.buffer,
             &args,
             output,
         );
+
+        let snap = if self.frame_index > 0 {
+            self.t.culler.read_counter_snapshot(dev)
+        } else {
+            Default::default()
+        };
+        let mut arch_counts = [0u32; SurfaceArchetype::GBUFFER_COUNT];
+        for (i, &(_, c)) in bucketed.gbuffer_buckets.iter().enumerate() {
+            arch_counts[i] = c;
+        }
+        self.last_stats = FullGraphicsFrameStats {
+            internal_extent: [iw, ih],
+            display_extent: [self.t.disp_w, self.t.disp_h],
+            render_scale: self.config.render_scale,
+            total_instances: draw_count as u32,
+            visible_instances: snap.visible_count,
+            hiz_culled_instances: snap.culled_count,
+            pass2_recovered_instances: snap.pass2_recovered,
+            water_draws: bucketed.water_range.1,
+            translucent_draws: bucketed.translucent_range.1,
+            archetype_counts: arch_counts,
+            total_gpu_ms: self.last_stats.total_gpu_ms,
+        };
         self.frame_index += 1;
-        Ok((draw_count, triangle_count))
+        Ok((draw_count, bucketed.triangle_count))
     }
 
     pub(crate) fn destroy(&mut self, dev: &ash::Device) {
-        for b in [
-            &mut self.wire_vbo,
-            &mut self.ui_ibo,
-            &mut self.ui_vbo,
-            &mut self.ribbon_vbo,
-            &mut self.particle_vbo,
-            &mut self.particle_ssbo,
-        ] {
-            b.destroy(dev);
-        }
-        self.ui_atlas.destroy(dev);
-        self.wire_pipe.destroy(dev);
-        self.sprite_pipe.destroy(dev);
-        self.fx_pipe_hdr.destroy(dev);
-        self.particle_pipe.destroy(dev);
+        self.shadow_indirect_buf.destroy(dev);
+        self.fx_ui.destroy(dev);
         for img in &mut self.tex_images {
             img.destroy(dev);
         }
         self.tex_images.clear();
         self.t.destroy(dev);
         self.ibl.destroy(dev);
-        self.gbuf_pipe.destroy(dev);
+        self.shadow.destroy(dev);
+        for p in &mut self.gbuf_pipes {
+            p.destroy(dev);
+        }
+        self.skinned_arena.destroy(dev);
         self.arena.destroy(dev);
         self.bindless.destroy(dev);
     }

@@ -7,12 +7,14 @@ use crate::rhi_vk::resources::GpuBuffer;
 use crate::rhi_vk::transfer::cmd_image_barrier2_ex;
 use ash::vk;
 
-/// 6-layer `CUBE_COMPATIBLE` image exposing both cube and 2D-array views.
+/// 6-layer `CUBE_COMPATIBLE` image exposing both cube and 2D-array views (optionally mipmapped).
 pub struct CubeImage {
     pub image: vk::Image,
     pub memory: vk::DeviceMemory,
     pub cube_view: vk::ImageView,
     pub array_view: vk::ImageView,
+    pub mip_array_views: Vec<vk::ImageView>,
+    pub mip_levels: u32,
     pub size: u32,
 }
 
@@ -23,6 +25,17 @@ impl CubeImage {
         size: u32,
         usage: vk::ImageUsageFlags,
     ) -> Result<Self, RenderError> {
+        Self::create_mipmapped(ctx, size, 1, usage)
+    }
+
+    #[allow(unsafe_code)]
+    pub fn create_mipmapped(
+        ctx: &VkContext,
+        size: u32,
+        mip_levels: u32,
+        usage: vk::ImageUsageFlags,
+    ) -> Result<Self, RenderError> {
+        let mip_levels = mip_levels.max(1);
         let info = vk::ImageCreateInfo::default()
             .flags(vk::ImageCreateFlags::CUBE_COMPATIBLE)
             .image_type(vk::ImageType::TYPE_2D)
@@ -32,7 +45,7 @@ impl CubeImage {
                 height: size,
                 depth: 1,
             })
-            .mip_levels(1)
+            .mip_levels(mip_levels)
             .array_layers(6)
             .samples(vk::SampleCountFlags::TYPE_1)
             .tiling(vk::ImageTiling::OPTIMAL)
@@ -59,7 +72,7 @@ impl CubeImage {
         let range = vk::ImageSubresourceRange {
             aspect_mask: vk::ImageAspectFlags::COLOR,
             base_mip_level: 0,
-            level_count: 1,
+            level_count: mip_levels,
             base_array_layer: 0,
             layer_count: 6,
         };
@@ -74,23 +87,48 @@ impl CubeImage {
             )
         }
         .map_err(|e| RenderError::Vulkan(e.to_string()))?;
+        let mip0_range = vk::ImageSubresourceRange {
+            level_count: 1,
+            ..range
+        };
         let array_view = unsafe {
             ctx.device.create_image_view(
                 &vk::ImageViewCreateInfo::default()
                     .image(image)
                     .view_type(vk::ImageViewType::TYPE_2D_ARRAY)
                     .format(vk::Format::R16G16B16A16_SFLOAT)
-                    .subresource_range(range),
+                    .subresource_range(mip0_range),
                 None,
             )
         }
         .map_err(|e| RenderError::Vulkan(e.to_string()))?;
+        let mut mip_array_views = Vec::with_capacity(mip_levels as usize);
+        for m in 0..mip_levels {
+            let v = unsafe {
+                ctx.device.create_image_view(
+                    &vk::ImageViewCreateInfo::default()
+                        .image(image)
+                        .view_type(vk::ImageViewType::TYPE_2D_ARRAY)
+                        .format(vk::Format::R16G16B16A16_SFLOAT)
+                        .subresource_range(vk::ImageSubresourceRange {
+                            base_mip_level: m,
+                            level_count: 1,
+                            ..range
+                        }),
+                    None,
+                )
+            }
+            .map_err(|e| RenderError::Vulkan(e.to_string()))?;
+            mip_array_views.push(v);
+        }
 
         Ok(Self {
             image,
             memory,
             cube_view,
             array_view,
+            mip_array_views,
+            mip_levels,
             size,
         })
     }
@@ -226,6 +264,9 @@ impl CubeImage {
     #[allow(unsafe_code)]
     pub fn destroy(&mut self, device: &ash::Device) {
         unsafe {
+            for v in self.mip_array_views.drain(..) {
+                device.destroy_image_view(v, None);
+            }
             if self.array_view != vk::ImageView::null() {
                 device.destroy_image_view(self.array_view, None);
                 self.array_view = vk::ImageView::null();

@@ -1,21 +1,29 @@
-//! Public types, shader bundle, and all-enabled defaults for the unified real-time
-//! full-graphics pipeline inside `VkRenderer`.
+//! Public types, shader bundle, and Ultra/config-driven helpers for `FullGraphicsRuntime`.
 
 use crate::passes::{
-    BloomGodRaysConfig, BokehDofConfig, ColorGradeLutPreset, DebugWireVertex, DeferredDecalGpu,
-    FxVertex, GpuParticleState, HudTextLabel, LightDataGpu, MotionBlurConfig, Retro16BitConfig,
+    BloomGodRaysConfig, BokehDofConfig, DebugWireVertex, DeferredDecalGpu, FxVertex,
+    GpuParticleState, HudTextLabel, LightDataGpu, MotionBlurConfig, Retro16BitConfig,
     ScreenSpaceGiConfig, StylizedOutlineConfig, TaauRcasConfig, TonemapGradeConfig,
-    TonemapOperator,
 };
 use crate::rhi::ShaderBinaryPair;
+use crate::rhi_vk::full_gfx_config::FullGraphicsRuntimeConfig;
 use crate::rhi_vk::postfx_pass::PostFxChainConfig;
 use ash::vk;
 
 /// Owned collection of every SPIR-V shader binary required by `FullGraphicsRuntime`
-/// (`Phase 7-B ~ 9-B`). `Clone`able so window/offscreen resize rebuilds targets cleanly.
+/// (`StoneAge Ultra` parity: 6 G-Buffer archetypes, shadows, Hi-Z, clustered, IBL, IFFT ocean,
+/// multi-scatter atmo, clouds, froxel, temporal SSR/SSGI, PostFX, overlay, AOV).
 #[derive(Clone, Debug)]
 pub struct FullGraphicsShaderBlobs {
     pub gbuffer_standard: ShaderBinaryPair,
+    pub gbuffer_skinned: ShaderBinaryPair,
+    pub gbuffer_face: ShaderBinaryPair,
+    pub gbuffer_foliage: ShaderBinaryPair,
+    pub gbuffer_landscape: ShaderBinaryPair,
+    pub gbuffer_triplanar: ShaderBinaryPair,
+    pub water_surface: ShaderBinaryPair,
+    pub shadow_depth: ShaderBinaryPair,
+    pub shadow_depth_skinned: ShaderBinaryPair,
     pub minz_spv: Vec<u32>,
     pub cull_spv: Vec<u32>,
     pub decal_spv: Vec<u32>,
@@ -25,13 +33,24 @@ pub struct FullGraphicsShaderBlobs {
     pub blend_cube_spv: Vec<u32>,
     pub convolve_cube_spv: Vec<u32>,
     pub prefilter_cube_spv: Vec<u32>,
+    pub brdf_lut_spv: Vec<u32>,
+    pub sky_cubemap_gen_spv: Vec<u32>,
+    pub cluster_cull_spv: Vec<u32>,
     pub deferred_lit_hdr_spv: Vec<u32>,
+    pub fft_ocean_h0_spv: Vec<u32>,
+    pub fft_ocean_time_spv: Vec<u32>,
+    pub fft_ocean_ifft_spv: Vec<u32>,
+    pub fft_ocean_assemble_spv: Vec<u32>,
     pub atmo_transmittance_spv: Vec<u32>,
     pub atmo_irradiance_spv: Vec<u32>,
     pub atmo_scattering_spv: Vec<u32>,
+    pub atmo_multiscatter_spv: Vec<u32>,
+    pub cloud_noise_bake_spv: Vec<u32>,
     pub froxel_inject_spv: Vec<u32>,
     pub froxel_integrate_spv: Vec<u32>,
+    pub atmo_sky_composite_spv: Vec<u32>,
     pub atmo_deferred_composite_spv: Vec<u32>,
+    pub scene_color_mips_spv: Vec<u32>,
     pub particle_sim_spv: Vec<u32>,
     pub fx_translucent: ShaderBinaryPair,
     pub taau_spv: Vec<u32>,
@@ -44,6 +63,7 @@ pub struct FullGraphicsShaderBlobs {
     pub tonemap_grade_spv: Vec<u32>,
     pub outline_spv: Vec<u32>,
     pub retro_spv: Vec<u32>,
+    pub ultra_aov_view_spv: Vec<u32>,
     pub sprite_2d: ShaderBinaryPair,
     pub debug_wire: ShaderBinaryPair,
 }
@@ -67,9 +87,10 @@ impl Default for FullGraphicsFrameExtras {
         Self {
             decals: Vec::new(),
             lights: Vec::new(),
-            hud_title: "GoldenHammer · Full Graphics Pipeline".to_owned(),
-            hud_subline: "TAAU · IBL · GTAO/SSR/SSGI · Bruneton Sky · Froxel Fog · Bloom · ACES"
-                .to_owned(),
+            hud_title: "GoldenHammer · Ultra Full Graphics".to_owned(),
+            hud_subline:
+                "1.0x Native · 6-Archetype · CSM PCSS · DPSM · 2D IFFT Ocean · Clouds · Froxel"
+                    .to_owned(),
             extra_hud_labels: Vec::new(),
             custom_ribbon_verts: Vec::new(),
             particle_bursts: Vec::new(),
@@ -90,81 +111,85 @@ pub(crate) enum FullGfxOutput {
     },
 }
 
-/// Builds the default high-end Post-FX configuration with all modern features enabled.
-/// (`retro_16bit` stays off so native HD clarity is preserved.)
-pub(crate) fn default_all_enabled_postfx_config(sun_uv: [f32; 2]) -> PostFxChainConfig {
+pub(crate) fn postfx_config_from_runtime(
+    cfg: &FullGraphicsRuntimeConfig,
+    sun_uv: [f32; 2],
+) -> PostFxChainConfig {
     PostFxChainConfig {
         taau: TaauRcasConfig {
             enabled: true,
-            history_weight: 0.78,
-            rcas_sharpness: 0.35,
+            history_weight: if cfg.render_scale >= 0.99 { 0.82 } else { 0.78 },
+            rcas_sharpness: if cfg.render_scale >= 0.99 { 0.25 } else { 0.38 },
             reset_history: false,
         },
         rcas_enabled: true,
         motion_blur: MotionBlurConfig {
-            enabled: true,
-            strength: 0.65,
-            max_radius_uv: 0.02,
+            enabled: cfg.enable_motion_blur,
+            strength: 0.55,
+            max_radius_uv: 0.018,
         },
         dof: BokehDofConfig {
-            enabled: true,
-            focus_depth_rev_z: 0.0, // center-weighted autofocus keeps combat subject crisp
-            coc_scale: 14.0,
-            max_radius_px: 4.0,
+            enabled: cfg.enable_dof,
+            focus_depth_rev_z: cfg.focus_depth_rev_z,
+            coc_scale: 12.0,
+            max_radius_px: 3.5,
         },
         bloom_rays: BloomGodRaysConfig {
-            bloom_enabled: true,
+            bloom_enabled: cfg.enable_bloom,
             bloom_threshold: 1.25,
-            bloom_intensity: 0.24,
-            god_rays_enabled: true,
+            bloom_intensity: 0.22,
+            god_rays_enabled: cfg.enable_god_rays,
             sun_uv,
-            god_rays_density: 0.85,
+            god_rays_density: 0.82,
             god_rays_decay: 0.93,
-            god_rays_intensity: 0.22,
+            god_rays_intensity: 0.20,
         },
         tonemap: TonemapGradeConfig {
-            operator: TonemapOperator::AcesFilmic,
-            use_auto_exposure: true,
-            manual_exposure: 0.72,
-            lut_preset: ColorGradeLutPreset::WarmCinematic,
-            lut_strength: 0.22,
-            vignette_strength: 0.28,
+            operator: cfg.tonemap,
+            use_auto_exposure: cfg.enable_auto_exposure,
+            manual_exposure: cfg.manual_exposure,
+            lut_preset: cfg.lut_preset,
+            lut_strength: cfg.lut_strength,
+            vignette_strength: 0.26,
         },
         outline: StylizedOutlineConfig {
-            enabled: true,
+            enabled: cfg.enable_outline,
             depth_threshold: 0.055,
             normal_threshold: 0.62,
-            ink_strength: 0.12,
+            ink_strength: 0.10,
         },
         retro: Retro16BitConfig {
-            enabled: false,
+            enabled: cfg.enable_retro_16bit,
             pixel_scale: 4.0,
-            dither_strength: 0.0,
+            dither_strength: if cfg.enable_retro_16bit { 0.35 } else { 0.0 },
         },
     }
 }
 
-pub(crate) fn default_all_enabled_gi_config() -> ScreenSpaceGiConfig {
+pub(crate) fn gi_config_from_runtime(cfg: &FullGraphicsRuntimeConfig) -> ScreenSpaceGiConfig {
     ScreenSpaceGiConfig {
         gtao_radius_m: 1.8,
         gtao_power: 1.35,
         gtao_bias: 0.08,
-        ssr_max_distance_m: 24.0,
-        ssr_thickness_m: 0.65,
-        ssr_roughness_cutoff: 0.68,
-        ssr_intensity: 0.85,
-        ssgi_radius_m: 3.6,
-        ssgi_intensity: 0.72,
-        ssgi_thickness_m: 0.8,
+        ssr_max_distance_m: 26.0,
+        ssr_thickness_m: 0.7,
+        ssr_roughness_cutoff: 0.72,
+        ssr_intensity: if cfg.enable_ssr { 0.88 } else { 0.0 },
+        ssgi_radius_m: 4.0,
+        ssgi_intensity: if cfg.enable_ssgi { 0.78 } else { 0.0 },
+        ssgi_thickness_m: 0.85,
     }
 }
 
-pub(crate) fn internal_extent_for(disp_w: u32, disp_h: u32) -> (u32, u32) {
+pub(crate) fn internal_extent_for_scale(disp_w: u32, disp_h: u32, scale: f32) -> (u32, u32) {
     let dw = disp_w.max(64);
     let dh = disp_h.max(64);
-    // Keep even dimensions so 1/2, 1/4, 1/8 bloom mips stay cleanly aligned.
-    let iw = (((dw as f32) * 0.67).round() as u32).max(64) & !1;
-    let ih = (((dh as f32) * 0.67).round() as u32).max(64) & !1;
+    let s = scale.clamp(0.5, 1.0);
+    if s >= 0.995 {
+        return (dw, dh);
+    }
+    let iw = (((dw as f32) * s).round() as u32).max(64) & !1;
+    let ih = (((dh as f32) * s).round() as u32).max(64) & !1;
     (iw.max(64), ih.max(64))
 }
 
