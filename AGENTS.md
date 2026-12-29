@@ -30,25 +30,33 @@
 
 1. **의도 대조 & 정적 검증 (Intent & Static Verification)**
    - 사용자의 모든 요청 사항과 아래 6대 불변식(`≤ 600 LOC`, `unsafe_code = "forbid"`, Layer 0/1 결정론 등)을 코드 변경과 대조합니다.
-   - 아래 명령을 모두 통과시킵니다 (경고 0건, 실패 0건):
+   - 아래 명령을 모두 통과시킵니다 (경고 0건, 실패 0건; 호스트 루트에서 `audit_spec_stubs.py`·`audit_invariants.py` 병행):
      ```bash
      cargo fmt --all -- --check
      cargo clippy --workspace --all-targets -- -D warnings
      cargo test --workspace
      ```
+     (`clippy.toml`이 `Instant::now`/`SystemTime::now`/`HashMap`/`HashSet`을 기계적으로 차단합니다.)
 2. **실행 / 플레이 테스트 (Phase-Appropriate Playtest)**
    - 단위 테스트 통과만으로 끝내지 않고, 현재 Phase에 맞는 실제 실행/플레이 테스트를 수행하여 의도대로 동작하는지 결과물을 직접 확인합니다.
    - **Phase 0-A (Headless Kernel / CLI):** `engine_cli` 종단 실행 (`dump-schemas --out-dir`, `headless-sim --commands-file ... --verify-determinism --dump-frame-packet`, `inspect-fixtures`)으로 스키마 파일, 보간 행렬/AABB, `BLAKE3` 해시 검증.
    - **Phase 0-B ~ Phase 4 (Offscreen Renderer / MCP Resource Factory / Data Atlas):** 실제 `StoneAge` 픽스처로 `engine_cli offscreen-shot` 또는 `mcp-asset`을 실행하고, 생성된 PNG(및 2D `EntityId` BBox JSON)를 시각적으로 확인하며 Vulkan Validation Layer 에러 0건 및 GPU/오디오/텍스처 JSON 텔레메트리를 확인. Phase 1+에서 비-Blender 데이터/파이프라인 변경 시 `engine_cli atlas` / `tools/visualize_data.py` 웹 `Data Atlas` 출력도 함께 검증하고, 모션·전투·감각·AI 변경 시 `capture-filmstrip`, `replay-debug`, `ImpactSync`/`LocomotionFeel`/`FunProxyReport` 텔레메트리도 함께 검증.
    - **Phase 5+ (Interactive Runtime):** 인터랙티브 실행(윈도우/입력/오디오/UI/라이브 `engine_runtime::bridge` 핫리로드) 또는 자동화 시나리오 플레이 테스트로 실사용 흐름을 검증.
    - 검증 및 플레이 테스트 출력은 Git 무시 대상인 프로젝트 로컬 `tmp/<YYYYMMDD_HHMMSS>_<tag>/`에 날짜별로 보관하며, `./run_test.sh` 실행 시 `tools/cleanup_tmp_runs.py`가 기간(기본 `7일`)·개수(기본 `20개`)·용량(기본 `500 MB`) 초과분을 오래된 순으로 자동 정리합니다(최소 `1개`·비정형 폴더/심볼릭 링크 보호). 직접 CLI 호출 기본값도 로컬 `tmp/latest/...`를 사용합니다.
-3. **변경 내역 점검 · 문서 동기화 · 간결한 커밋 초안 작성 (`git commit` / `git push` 직접 실행 금지)**
-   - 작업/Phase 완료 시 **`README.md`, `docs/ARCHITECTURE.md`, `docs/IMPLEMENTATION_PLAN.md`를 항상 코드 상태와 함께 동기화**합니다.
+3. **변경 내역 점검 · 문서 국소 동기화 · 간결한 커밋 초안 작성 (`git commit` / `git push` 직접 실행 금지)**
+   - 코딩 시 대형 마크다운 대신 호스트의 `python3 scripts/dump_api_header.py --scope engine` (또는 `--crate ...`) 자동 시그니처 헤더를 우선 참조합니다.
+   - 엔진 설계(`What`) 또는 마일스톤 Phase 상태가 바뀐 경우에만 **모든 검증 통과 후 맨 마지막에 1회**, 관련 섹션만 국소 패치합니다(일상 게임 작업 중에는 `@frozen` 상태 유지, 변동 `LOC`/테스트 수 하드코딩 갱신 면제).
    - `git status` 및 `git diff --stat`으로 의도하지 않은 변경이나 임시/스크래치 파일이 섞이지 않았는지 확인합니다.
    - **에이전트는 절대 직접 `git commit`, `git push`를 실행하지 않습니다.** (커밋과 push는 사용자가 변경 내역을 확인한 뒤 직접 수행합니다.)
    - 커밋 메시지 초안은 장황하지 않게 **Conventional Commit 제목 + 핵심 불릿 3~5줄**로 간결하게 작성해 코드 블록으로 남기며, 게임 프로젝트와 함께 수정한 경우에도 **통합된 단일 커밋 메시지 초안 1개**로 작성합니다.
 4. **마일스톤 브리핑 (Architecture & Review Briefing)**
    - 클릭 가능한 파일 링크, 핵심 계약/불변식 요약, 정적 검증 및 플레이 테스트 결과, 그리고 **제안 커밋 메시지 초안**을 간결하게 보고합니다.
+
+---
+
+## 1.5 Rust 네이티브 Type-First 3-진입 파이프라인 (대안 A) & 문서 동결 규칙
+
+완료된 Phase 0~10 엔진 코어와 대형 마크다운 문서는 평소 게임 작업 시 **`@frozen`**으로 유지하며, 엔진 코드를 직접 수정할 때도 호스트 `GoldenHammer/AGENTS.md §1.5`와 동일한 **3-진입 파이프라인(`진입 A / B / C`) + `What`/`How` 라우팅 + `_arg` `todo!("spec: ...")` 스텁 관용구 + 검증 후 마크다운 1회 국소 패치** 규칙을 따릅니다.
 
 ---
 
