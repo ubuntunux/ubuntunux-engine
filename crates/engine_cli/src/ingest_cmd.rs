@@ -250,6 +250,7 @@ pub fn run_ingest_raw_report(args: IngestRawArgs) -> Result<Value> {
                 fog_density: 0.002,
                 ocean_enabled: false,
                 sea_level_y: 0.0,
+                ..EnvironmentFrameState::default()
             },
             opaque_draws: vec![
                 make_draw(

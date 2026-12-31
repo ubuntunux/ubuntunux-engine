@@ -521,9 +521,10 @@ impl UltraShowcaseScene {
                 time_of_day_hours: tod_hours,
                 sun_direction: sun_dir,
                 sun_intensity,
-                fog_density: 0.004,
+                fog_density: 0.0020,
                 ocean_enabled: true,
                 sea_level_y: 0.0,
+                ..EnvironmentFrameState::default()
             },
             opaque_draws,
             transparent_draws: Vec::new(),
@@ -544,6 +545,7 @@ impl UltraShowcaseScene {
             custom_ribbon_verts: Vec::new(),
             particle_bursts,
             debug_wires: Vec::new(),
+            styled_ui_quads: Vec::new(),
             time_sec,
         };
         (packet, extras)

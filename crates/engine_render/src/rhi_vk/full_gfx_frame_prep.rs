@@ -117,6 +117,24 @@ pub(crate) fn upload_frame_uniforms(
         .ubo
         .write_bytes(dev, as_pod_bytes(std::slice::from_ref(&clu_u)))?;
 
+    let wetness = packet
+        .environment
+        .wetness
+        .max(config.wetness)
+        .clamp(0.0, 1.0);
+    let rain_int = packet
+        .environment
+        .rain_intensity
+        .max(config.rain_intensity)
+        .clamp(0.0, 1.0);
+    let moon_phase = packet.environment.moon_phase.clamp(0.0, 1.0);
+    let eclipse_totality = packet
+        .environment
+        .eclipse_totality
+        .max(config.eclipse_totality)
+        .clamp(0.0, 1.0);
+    let gb = packet.environment.ground_bounce_albedo;
+
     let ultra_p = UltraLightParamsGpu {
         style_flags: [
             f32::from(config.enable_half_lambert),
@@ -137,10 +155,17 @@ pub(crate) fn upload_frame_uniforms(
             0.0,
         ],
         cam_world_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 0.0],
+        weather_params: [wetness, rain_int, config.wind_strength, moon_phase],
+        ground_bounce_sky: [gb[0], gb[1], gb[2], eclipse_totality],
     };
     t.ultra
         .ultra_params_ubo
         .write_bytes(dev, as_pod_bytes(std::slice::from_ref(&ultra_p)))?;
+
+    let night_factor = (1.0 - ((sun.y + 0.08) / 0.22).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    let moon_int = 0.85 * night_factor;
+    let sun_col = packet.environment.sun_color;
+    let moon_col = packet.environment.moon_color;
 
     let lit_ubo = DeferredLightingUniform {
         view_proj_cam_rel: vp_cols,
@@ -149,11 +174,11 @@ pub(crate) fn upload_frame_uniforms(
             sun.x,
             sun.y,
             sun.z,
-            packet.environment.sun_intensity.max(1.35),
+            packet.environment.sun_intensity.max(0.0),
         ],
-        sun_color_exposure: [1.0, 0.92, 0.78, 0.95],
-        moon_dir_intensity: [moon.x, moon.y, moon.z, 0.35],
-        moon_color_ibl: [0.46, 0.60, 0.95, 0.58],
+        sun_color_exposure: [sun_col[0], sun_col[1], sun_col[2], config.manual_exposure],
+        moon_dir_intensity: [moon.x, moon.y, moon.z, moon_int],
+        moon_color_ibl: [moon_col[0], moon_col[1], moon_col[2], 0.65],
         screen_size_inv: frame_ubo.screen_size_inv,
         gi_flags: [
             if config.enable_gtao { 1.0 } else { 0.0 },
@@ -181,16 +206,16 @@ pub(crate) fn upload_frame_uniforms(
             sun.x,
             sun.y,
             sun.z,
-            packet.environment.sun_intensity.max(1.35),
+            packet.environment.sun_intensity.max(0.0),
         ],
-        moon_dir_intensity: [moon.x, moon.y, moon.z, 0.42],
+        moon_dir_intensity: [moon.x, moon.y, moon.z, 0.42 + 0.58 * night_factor],
         sky_params: [
             if config.enable_clouds {
-                config.cloud_coverage
+                packet.environment.cloud_coverage
             } else {
                 0.0
             },
-            0.92,
+            1.0,
             time_sec,
             if config.enable_volumetric_fog || config.enable_height_fog {
                 1.0
@@ -397,6 +422,7 @@ pub(crate) struct FullGfxFxUi {
     pub particle_vbo: crate::rhi_vk::resources::GpuBuffer,
     pub ribbon_vbo: crate::rhi_vk::resources::GpuBuffer,
     pub sprite_pipe: crate::rhi_vk::overlay_setup::Sprite2dGpuPipe,
+    pub ui_comp_pipe: crate::rhi_vk::ui_component_pipe::UiComponentGpuPipe,
     pub wire_pipe: crate::rhi_vk::overlay_setup::DebugWireGpuPipe,
     pub ui_atlas: crate::rhi_vk::resources::GpuImage,
     pub ui_vbo: crate::rhi_vk::resources::GpuBuffer,
@@ -451,6 +477,8 @@ impl FullGfxFxUi {
             host,
         )?;
         let sprite_pipe = Sprite2dGpuPipe::create(ctx, &blobs.sprite_2d)?;
+        let ui_comp_pipe =
+            crate::rhi_vk::ui_component_pipe::UiComponentGpuPipe::create(ctx, &blobs.ui_component)?;
         let wire_pipe = DebugWireGpuPipe::create(dev, &blobs.debug_wire)?;
         let ui_vbo = GpuBuffer::create(
             ctx,
@@ -481,6 +509,7 @@ impl FullGfxFxUi {
             particle_vbo,
             ribbon_vbo,
             sprite_pipe,
+            ui_comp_pipe,
             wire_pipe,
             ui_atlas,
             ui_vbo,
@@ -504,6 +533,7 @@ impl FullGfxFxUi {
         }
         self.ui_atlas.destroy(dev);
         self.wire_pipe.destroy(dev);
+        self.ui_comp_pipe.destroy(dev);
         self.sprite_pipe.destroy(dev);
         self.fx_pipe_hdr.destroy(dev);
         self.particle_pipe.destroy(dev);

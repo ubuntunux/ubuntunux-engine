@@ -274,13 +274,12 @@ impl FullGraphicsRuntime {
             s
         };
         self.tex_images.push(gpu);
-        for entry in self.mat_slots.values() {
-            if entry.albedo_tex == Some(guid)
-                && let Some(m) = self.mat_list.get_mut(entry.slot as usize)
-            {
-                m.textures_0[0] = slot;
-            }
-        }
+        crate::rhi_vk::full_gfx_upload::rebind_material_texture_slot(
+            &self.mat_slots,
+            &mut self.mat_list,
+            guid,
+            slot,
+        );
         Ok(())
     }
 
@@ -314,24 +313,46 @@ impl FullGraphicsRuntime {
         archetype: SurfaceArchetype,
         albedo_tex: Option<AssetGuid>,
     ) {
-        if let Some(entry) = self.mat_slots.get_mut(&guid) {
-            entry.archetype = archetype;
-            entry.albedo_tex = albedo_tex;
-            if let Some(m) = self.mat_list.get_mut(entry.slot as usize) {
-                *m = gpu_mat;
-            }
-        } else if self.mat_list.len() < MAX_MATERIALS {
-            let slot = self.mat_list.len() as u32;
-            self.mat_list.push(gpu_mat);
-            self.mat_slots.insert(
-                guid,
-                RegisteredMatEntry {
-                    slot,
-                    archetype,
-                    albedo_tex,
-                },
-            );
-        }
+        self.register_material_instance(
+            guid,
+            gpu_mat,
+            archetype,
+            [albedo_tex, None, None, None],
+            [None; 4],
+        );
+    }
+
+    pub(crate) fn register_material_instance(
+        &mut self,
+        guid: AssetGuid,
+        gpu_mat: MaterialDataGpu,
+        archetype: SurfaceArchetype,
+        tex_slots_0: [Option<AssetGuid>; 4],
+        tex_slots_1: [Option<AssetGuid>; 4],
+    ) {
+        crate::rhi_vk::full_gfx_upload::insert_material_instance(
+            &mut self.mat_slots,
+            &mut self.mat_list,
+            &self.tex_slots,
+            guid,
+            gpu_mat,
+            archetype,
+            tex_slots_0,
+            tex_slots_1,
+            MAX_MATERIALS,
+        );
+    }
+
+    pub(crate) fn load_stoneage_environment_textures(
+        &mut self,
+        ctx: &VkContext,
+        vfs: &dyn core_schema::VirtualAssetIo,
+    ) -> Result<usize, RenderError> {
+        crate::rhi_vk::full_gfx_celestial::upload_celestial_and_atmo_dds(
+            &mut self.t.ultra,
+            ctx,
+            vfs,
+        )
     }
 
     pub(crate) fn resolve_texture_slot(&self, guid: AssetGuid) -> u32 {
@@ -474,6 +495,10 @@ impl FullGraphicsRuntime {
         )?;
 
         let gi_cfg = gi_config_from_runtime(&self.config);
+        let fx = &self.fx_ui;
+        let _ = fx
+            .ui_comp_pipe
+            .upload_quads(dev, &self.extras.styled_ui_quads)?;
         let postfx_cfg = postfx_config_from_runtime(&self.config, cp.sun_uv);
         let args = FullGfxRecordArgs {
             inst_count: draw_count as u32,
@@ -493,11 +518,16 @@ impl FullGraphicsRuntime {
             ribbon_vert_count: ov.ribbon_count,
             ui_idx_count: ov.ui_idx_count,
             wire_vert_count: ov.wire_count,
+            styled_ui_quads: &self.extras.styled_ui_quads,
             jitter_ndc: cp.jitter_ndc,
             gi_cfg: &gi_cfg,
             postfx_cfg: &postfx_cfg,
             runtime_cfg: &self.config,
             shadow_uniform: &prep.shadow_uniform,
+            env_celestial: crate::rhi_vk::full_gfx_celestial::build_celestial_env_pc(
+                &packet.environment,
+                &self.config,
+            ),
         };
         record_full_gfx_frame(
             dev,
@@ -516,6 +546,7 @@ impl FullGraphicsRuntime {
             self.fx_ui.particle_vbo.buffer,
             self.fx_ui.ribbon_vbo.buffer,
             &self.fx_ui.sprite_pipe,
+            &self.fx_ui.ui_comp_pipe,
             &self.fx_ui.wire_pipe,
             self.fx_ui.ui_vbo.buffer,
             self.fx_ui.ui_ibo.buffer,
@@ -529,10 +560,7 @@ impl FullGraphicsRuntime {
         } else {
             Default::default()
         };
-        let mut arch_counts = [0u32; SurfaceArchetype::GBUFFER_COUNT];
-        for (i, &(_, c)) in bucketed.gbuffer_buckets.iter().enumerate() {
-            arch_counts[i] = c;
-        }
+        let arch_counts = std::array::from_fn(|i| bucketed.gbuffer_buckets[i].1);
         self.last_stats = FullGraphicsFrameStats {
             internal_extent: [iw, ih],
             display_extent: [self.t.disp_w, self.t.disp_h],

@@ -102,6 +102,99 @@ impl GpuImage3D {
         })
     }
 
+    /// Creates a `TYPE_3D` GPU texture and uploads tightly packed mip-0 voxel bytes.
+    #[allow(unsafe_code)]
+    pub fn upload_bytes(
+        ctx: &VkContext,
+        width: u32,
+        height: u32,
+        depth: u32,
+        format: vk::Format,
+        bytes: &[u8],
+    ) -> Result<Self, RenderError> {
+        let img = Self::create_with_format(
+            ctx,
+            width,
+            height,
+            depth,
+            format,
+            vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+        )?;
+        let mut stage = GpuBuffer::create(
+            ctx,
+            bytes.len() as vk::DeviceSize,
+            vk::BufferUsageFlags::TRANSFER_SRC,
+            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+        )?;
+        stage.write_bytes(&ctx.device, bytes)?;
+        let res = ctx.submit_one_shot(|d, cmd| {
+            cmd_image_barrier2_ex(
+                d,
+                cmd,
+                img.image,
+                vk::ImageAspectFlags::COLOR,
+                0,
+                1,
+                0,
+                1,
+                vk::QUEUE_FAMILY_IGNORED,
+                vk::QUEUE_FAMILY_IGNORED,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::NONE,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+            );
+            unsafe {
+                d.cmd_copy_buffer_to_image(
+                    cmd,
+                    stage.buffer,
+                    img.image,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &[vk::BufferImageCopy {
+                        buffer_offset: 0,
+                        buffer_row_length: 0,
+                        buffer_image_height: 0,
+                        image_subresource: vk::ImageSubresourceLayers {
+                            aspect_mask: vk::ImageAspectFlags::COLOR,
+                            mip_level: 0,
+                            base_array_layer: 0,
+                            layer_count: 1,
+                        },
+                        image_offset: vk::Offset3D::default(),
+                        image_extent: vk::Extent3D {
+                            width: width.max(1),
+                            height: height.max(1),
+                            depth: depth.max(1),
+                        },
+                    }],
+                );
+            }
+            cmd_image_barrier2_ex(
+                d,
+                cmd,
+                img.image,
+                vk::ImageAspectFlags::COLOR,
+                0,
+                1,
+                0,
+                1,
+                vk::QUEUE_FAMILY_IGNORED,
+                vk::QUEUE_FAMILY_IGNORED,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_READ,
+            );
+        });
+        stage.destroy(&ctx.device);
+        res?;
+        Ok(img)
+    }
+
     /// Reads back a single Z-slice of an `rgba16f` 3D volume as tonemapped RGBA8 pixels.
     #[allow(unsafe_code)]
     pub fn readback_slice_rgba8(

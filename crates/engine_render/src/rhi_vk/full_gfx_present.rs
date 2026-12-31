@@ -211,6 +211,7 @@ pub(crate) fn record_overlay_and_present(
     profiler: &mut VkGpuProfiler,
     t: &FullGraphicsTargets,
     sprite_pipe: &Sprite2dGpuPipe,
+    ui_comp_pipe: &crate::rhi_vk::ui_component_pipe::UiComponentGpuPipe,
     wire_pipe: &DebugWireGpuPipe,
     ui_vbo: vk::Buffer,
     ui_ibo: vk::Buffer,
@@ -237,7 +238,8 @@ pub(crate) fn record_overlay_and_present(
             .dispatch(d, cmd, as_pod_bytes(&apc), dw, dh);
         profiler.end_pass(d, cmd, p);
     }
-    let has_overlay = args.wire_vert_count > 0 || args.ui_idx_count > 0;
+    let has_overlay =
+        args.wire_vert_count > 0 || args.ui_idx_count > 0 || !args.styled_ui_quads.is_empty();
     if has_overlay {
         barrier_color(
             d,
@@ -261,6 +263,11 @@ pub(crate) fn record_overlay_and_present(
                 args.wire_vert_count,
                 args.view_proj_cam_rel,
             );
+            profiler.end_pass(d, cmd, p);
+        }
+        if !args.styled_ui_quads.is_empty() {
+            let p = profiler.begin_pass(d, cmd, "ui_components_1x");
+            ui_comp_pipe.record(d, cmd, t.fx.ldr_c.view, dw, dh, args.styled_ui_quads);
             profiler.end_pass(d, cmd, p);
         }
         if args.ui_idx_count > 0 {

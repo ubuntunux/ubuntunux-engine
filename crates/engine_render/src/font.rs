@@ -29,6 +29,40 @@ pub fn s_curve_alpha_lut() -> [u8; 256] {
     lut
 }
 
+/// StoneAge perceptual alpha ramp (`gamma = 0.90`, `contrast = 0.45`).
+pub fn stoneage_perceptual_alpha_lut(gamma: f32, contrast: f32) -> [u8; 256] {
+    let mut lut = [0u8; 256];
+    for (i, slot) in lut.iter_mut().enumerate() {
+        let t = (i as f32 / 255.0).clamp(0.0, 1.0);
+        let g = t.powf(gamma.max(0.1));
+        let c = ((g - 0.5) * (1.0 + contrast) + 0.5).clamp(0.0, 1.0);
+        *slot = (c * 255.0).round() as u8;
+    }
+    lut
+}
+
+/// Metadata JSON emitted by `ubuntunux_asset_manager/tools/font/extract_font.py`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ExtractedGlyphMeta {
+    pub codepoint: u32,
+    #[serde(default)]
+    pub ch: String,
+    pub uv_rect: [f32; 4],
+    pub size_px: [u32; 2],
+    pub bearing_px: [i32; 2],
+    pub advance_px: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ExtractedFontMeta {
+    pub atlas_size: u32,
+    pub pixel_size: f32,
+    #[serde(default)]
+    pub format: String,
+    #[serde(default)]
+    pub glyphs: Vec<ExtractedGlyphMeta>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlyphEntry {
     pub ch: char,
@@ -72,11 +106,70 @@ impl DynamicFontAtlas {
             atlas_size: size,
             pixel_size: pixel_size.clamp(8.0, 96.0),
             rgba: vec![0u8; (size * size * 4) as usize],
-            lut: s_curve_alpha_lut(),
+            lut: stoneage_perceptual_alpha_lut(0.90, 0.45),
             cursor_x: 1,
             cursor_y: 1,
             row_height: 0,
             cache: BTreeMap::new(),
+        })
+    }
+
+    /// Loads a pre-extracted `R8_UNORM` or `RGBA8_UNORM` font atlas + `.fontmeta.json`.
+    pub fn from_extracted_atlas(
+        meta_json: &[u8],
+        tex: &crate::rhi::CpuTextureData,
+    ) -> Result<Self, RenderError> {
+        let meta: ExtractedFontMeta =
+            serde_json::from_slice(meta_json).map_err(|e| RenderError::TextureDecode {
+                path: "fontmeta.json".to_owned(),
+                reason: e.to_string(),
+            })?;
+        let size = tex.width.max(1);
+        let expected_px = (size * tex.height.max(1)) as usize;
+        let mut rgba = vec![255u8; expected_px * 4];
+        match tex.format {
+            crate::rhi::TextureFormat::R8Unorm => {
+                for (i, &a) in tex.bytes.iter().take(expected_px).enumerate() {
+                    rgba[i * 4 + 3] = a;
+                }
+            }
+            crate::rhi::TextureFormat::Rgba8Unorm | crate::rhi::TextureFormat::Rgba8Srgb => {
+                let copy_len = tex.bytes.len().min(rgba.len());
+                rgba[..copy_len].copy_from_slice(&tex.bytes[..copy_len]);
+            }
+            other => {
+                return Err(RenderError::TextureDecode {
+                    path: tex.name.clone(),
+                    reason: format!("unsupported extracted font atlas format {other:?}"),
+                });
+            }
+        }
+        let mut cache = BTreeMap::new();
+        for g in &meta.glyphs {
+            if let Some(ch) = char::from_u32(g.codepoint) {
+                cache.insert(
+                    ch,
+                    GlyphEntry {
+                        ch,
+                        uv_rect: g.uv_rect,
+                        size_px: g.size_px,
+                        bearing_px: g.bearing_px,
+                        advance_px: g.advance_px,
+                    },
+                );
+            }
+        }
+        Ok(Self {
+            font_bytes: Vec::new(),
+            font_index: 0,
+            atlas_size: size,
+            pixel_size: meta.pixel_size,
+            rgba,
+            lut: stoneage_perceptual_alpha_lut(0.90, 0.45),
+            cursor_x: size,
+            cursor_y: size,
+            row_height: 0,
+            cache,
         })
     }
 
@@ -96,7 +189,10 @@ impl DynamicFontAtlas {
     /// dilation + S-curve alpha LUT, and shelf-packs into the RGBA8 atlas.
     pub fn rasterize_text(&mut self, text: &str) -> Vec<GlyphEntry> {
         let Some(font) = FontRef::from_index(&self.font_bytes, self.font_index) else {
-            return Vec::new();
+            return text
+                .chars()
+                .filter_map(|ch| self.cache.get(&ch).copied())
+                .collect();
         };
         let charmap = font.charmap();
         let metrics = font.metrics(&[]);
@@ -242,5 +338,45 @@ mod tests {
         let lut = s_curve_alpha_lut();
         assert_eq!(lut[0], 0);
         assert_eq!(lut[255], 255);
+        let sa_lut = stoneage_perceptual_alpha_lut(0.90, 0.45);
+        assert_eq!(sa_lut[0], 0);
+        assert_eq!(sa_lut[255], 255);
+        assert!(sa_lut[180] > 180);
+    }
+
+    #[test]
+    fn loads_extracted_r8_font_atlas_and_meta() {
+        let meta = br#"{
+            "atlas_size": 4,
+            "pixel_size": 16.0,
+            "format": "R8_UNORM",
+            "glyphs": [{
+                "codepoint": 65,
+                "ch": "A",
+                "uv_rect": [0.0, 0.0, 0.5, 0.5],
+                "size_px": [2, 2],
+                "bearing_px": [0, 2],
+                "advance_px": 10.0
+            }]
+        }"#;
+        let tex = crate::rhi::CpuTextureData {
+            name: "test_font.dds".to_owned(),
+            width: 4,
+            height: 4,
+            format: crate::rhi::TextureFormat::R8Unorm,
+            mips: vec![crate::rhi::MipSlice {
+                level: 0,
+                width: 4,
+                height: 4,
+                offset: 0,
+                size: 16,
+            }],
+            bytes: vec![200u8; 16],
+        };
+        let mut atlas = DynamicFontAtlas::from_extracted_atlas(meta, &tex).expect("load atlas");
+        assert_eq!(atlas.glyph_count(), 1);
+        let g = atlas.rasterize_text("A");
+        assert_eq!(g[0].ch, 'A');
+        assert_eq!(atlas.atlas_rgba8()[3], 200);
     }
 }

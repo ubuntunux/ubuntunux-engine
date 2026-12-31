@@ -41,11 +41,13 @@ pub(crate) struct FullGfxRecordArgs<'a> {
     pub ribbon_vert_count: u32,
     pub ui_idx_count: u32,
     pub wire_vert_count: u32,
+    pub styled_ui_quads: &'a [crate::rhi_vk::StyledUiQuadGpu],
     pub jitter_ndc: [f32; 2],
     pub gi_cfg: &'a ScreenSpaceGiConfig,
     pub postfx_cfg: &'a PostFxChainConfig,
     pub runtime_cfg: &'a FullGraphicsRuntimeConfig,
     pub shadow_uniform: &'a ShadowUniformGpu,
+    pub env_celestial: crate::rhi_vk::full_gfx_ultra_setup::CelestialEnvPc,
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
@@ -66,6 +68,7 @@ pub(crate) fn record_full_gfx_frame(
     particle_vbo: vk::Buffer,
     ribbon_vbo: vk::Buffer,
     sprite_pipe: &Sprite2dGpuPipe,
+    ui_comp_pipe: &crate::rhi_vk::ui_component_pipe::UiComponentGpuPipe,
     wire_pipe: &DebugWireGpuPipe,
     ui_vbo: vk::Buffer,
     ui_ibo: vk::Buffer,
@@ -267,7 +270,9 @@ pub(crate) fn record_full_gfx_frame(
     profiler.end_pass(d, cmd, p);
 
     if rcfg.enable_ocean {
-        let wind_spd = 7.5 + rcfg.wind_strength * 28.0 + rcfg.rain_intensity * 10.0;
+        let wind_spd = crate::rhi_vk::stoneage_ultra_constants::OCEAN_WIND_SPEED
+            + rcfg.wind_strength * 14.0
+            + rcfg.rain_intensity * 10.0;
         let p = profiler.begin_pass(d, cmd, "fft_ocean_ifft_256");
         t.ocean.record_simulate_ifft(
             d,
@@ -474,6 +479,7 @@ pub(crate) fn record_full_gfx_frame(
         profiler,
         t,
         sprite_pipe,
+        ui_comp_pipe,
         wire_pipe,
         ui_vbo,
         ui_ibo,

@@ -22,6 +22,7 @@ pub mod spawn_director;
 pub mod stat_modifier;
 pub mod tactical_ai;
 pub mod ui_core;
+pub mod ui_widgets;
 
 #[cfg(test)]
 mod tests {

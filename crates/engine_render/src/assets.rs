@@ -1,4 +1,7 @@
-use crate::rhi::{CpuMeshData, CpuTextureData, MipSlice, RenderError, StaticVertex, TextureFormat};
+use crate::rhi::{
+    CpuMeshData, CpuTexture3dData, CpuTextureData, MipSlice, RenderError, StaticVertex,
+    TextureFormat,
+};
 use core_math::{Aabb, Vec3, convert_gltf_static_matrix_rh_to_lh, safe_normalize};
 use core_schema::VirtualAssetIo;
 use ddsfile::{D3DFormat, Dds, DxgiFormat};
@@ -328,6 +331,10 @@ fn map_dds_format(dds: &Dds, srgb_hint: bool) -> Result<TextureFormat, String> {
                 }
             }
             DxgiFormat::R8G8B8A8_UNorm_sRGB => TextureFormat::Rgba8Srgb,
+            DxgiFormat::R8_UNorm => TextureFormat::R8Unorm,
+            DxgiFormat::R32_Float => TextureFormat::R32Float,
+            DxgiFormat::R16G16B16A16_Float => TextureFormat::Rgba16Float,
+            DxgiFormat::R32G32B32A32_Float => TextureFormat::Rgba32Float,
             other => return Err(format!("unsupported DXGI format {other:?}")),
         };
         return Ok(fmt);
@@ -426,5 +433,94 @@ pub fn load_dds_texture(
         format,
         mips,
         bytes: data.to_vec(),
+    })
+}
+
+/// Loads an uncompressed DX10 3D volume `.dds` texture via [`VirtualAssetIo`].
+pub fn load_dds_texture_3d(
+    io: &dyn VirtualAssetIo,
+    logical_path: &str,
+) -> Result<CpuTexture3dData, RenderError> {
+    let raw = io.read_bytes(logical_path)?;
+    let dds = Dds::read(&mut Cursor::new(&raw)).map_err(|err| RenderError::TextureDecode {
+        path: logical_path.to_owned(),
+        reason: err.to_string(),
+    })?;
+    let width = dds.get_width().max(1);
+    let height = dds.get_height().max(1);
+    let depth = dds.get_depth().max(1);
+    let format = map_dds_format(&dds, false).map_err(|reason| RenderError::TextureDecode {
+        path: logical_path.to_owned(),
+        reason,
+    })?;
+    let (_, _, bpp) = format.block_info();
+    let expected = (width as usize) * (height as usize) * (depth as usize) * bpp;
+    let data = dds.get_data(0).map_err(|err| RenderError::TextureDecode {
+        path: logical_path.to_owned(),
+        reason: err.to_string(),
+    })?;
+    if data.len() < expected {
+        return Err(RenderError::TextureDecode {
+            path: logical_path.to_owned(),
+            reason: format!(
+                "3D DDS payload too small: got {} bytes, expected at least {expected}",
+                data.len()
+            ),
+        });
+    }
+    Ok(CpuTexture3dData {
+        name: logical_path.to_owned(),
+        width,
+        height,
+        depth,
+        format,
+        bytes: data[..expected].to_vec(),
+    })
+}
+
+/// Packs StoneAge `R32_SFLOAT` `cloud_3d.dds` into `R` and `noise_3d.dds` into `G`
+/// of an `R8G8B8A8_UNORM` 3D volume matching `atmo_deferred_composite.comp`'s `.r`/`.g` reads.
+pub fn pack_cloud_and_noise_3d_rgba8(
+    cloud_r32: &CpuTexture3dData,
+    noise_r32: &CpuTexture3dData,
+) -> Result<CpuTexture3dData, RenderError> {
+    if cloud_r32.format != TextureFormat::R32Float || noise_r32.format != TextureFormat::R32Float {
+        return Err(RenderError::TextureDecode {
+            path: "cloud_noise_3d".to_owned(),
+            reason: "expected R32_FLOAT inputs for cloud/noise 3D packing".to_owned(),
+        });
+    }
+    if cloud_r32.width != noise_r32.width
+        || cloud_r32.height != noise_r32.height
+        || cloud_r32.depth != noise_r32.depth
+    {
+        return Err(RenderError::TextureDecode {
+            path: "cloud_noise_3d".to_owned(),
+            reason: "cloud_3d and noise_3d dimensions do not match".to_owned(),
+        });
+    }
+    let voxel_count =
+        (cloud_r32.width as usize) * (cloud_r32.height as usize) * (cloud_r32.depth as usize);
+    let mut out = Vec::with_capacity(voxel_count * 4);
+    for (cb, nb) in cloud_r32
+        .bytes
+        .chunks_exact(4)
+        .zip(noise_r32.bytes.chunks_exact(4))
+        .take(voxel_count)
+    {
+        let cv = f32::from_le_bytes([cb[0], cb[1], cb[2], cb[3]]).clamp(0.0, 1.0);
+        let nv = f32::from_le_bytes([nb[0], nb[1], nb[2], nb[3]]).clamp(0.0, 1.0);
+        out.push((cv * 255.0).round() as u8);
+        out.push((nv * 255.0).round() as u8);
+        out.push(255);
+        out.push(255);
+    }
+    Ok(CpuTexture3dData {
+        name: "packed_cloud_noise_3d".to_owned(),
+        width: cloud_r32.width,
+        height: cloud_r32.height,
+        depth: cloud_r32.depth,
+        format: TextureFormat::Rgba8Unorm,
+        bytes: out,
     })
 }

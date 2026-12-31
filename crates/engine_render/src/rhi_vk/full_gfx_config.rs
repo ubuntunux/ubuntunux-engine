@@ -172,6 +172,36 @@ pub struct FullGraphicsRuntimeConfig {
     pub manual_exposure: f32,
     pub lut_strength: f32,
     pub focus_depth_rev_z: f32,
+    #[serde(default)]
+    pub wetness: f32,
+    #[serde(default = "default_moon_phase")]
+    pub moon_phase: f32,
+    #[serde(default = "default_eclipse_progress")]
+    pub eclipse_progress: f32,
+    #[serde(default)]
+    pub eclipse_totality: f32,
+    #[serde(default = "default_fog_tint")]
+    pub fog_tint: [f32; 3],
+    #[serde(default = "default_fog_start_distance")]
+    pub fog_start_distance: f32,
+    #[serde(default = "default_ground_bounce")]
+    pub ground_bounce_albedo: [f32; 3],
+}
+
+fn default_moon_phase() -> f32 {
+    0.5
+}
+fn default_eclipse_progress() -> f32 {
+    2.0
+}
+fn default_fog_tint() -> [f32; 3] {
+    crate::rhi_vk::stoneage_ultra_constants::FOREST_FOG_TINT
+}
+fn default_fog_start_distance() -> f32 {
+    crate::rhi_vk::stoneage_ultra_constants::FOREST_FOG_START_M
+}
+fn default_ground_bounce() -> [f32; 3] {
+    crate::rhi_vk::stoneage_ultra_constants::FOREST_GROUND_BOUNCE
 }
 
 impl Default for FullGraphicsRuntimeConfig {
@@ -199,7 +229,7 @@ impl FullGraphicsRuntimeConfig {
             enable_gtao: true,
             enable_ssr: true,
             enable_ssgi: true,
-            enable_half_lambert: false,
+            enable_half_lambert: true,
             enable_shadow_tint: true,
             enable_rim_light: true,
             enable_foliage_sss: true,
@@ -208,20 +238,27 @@ impl FullGraphicsRuntimeConfig {
             enable_dof: true,
             enable_motion_blur: true,
             enable_auto_exposure: true,
-            enable_outline: true,
+            enable_outline: false,
             enable_retro_16bit: false,
             tonemap: TonemapOperator::AgxPunchy,
-            lut_preset: ColorGradeLutPreset::Vibrant,
+            lut_preset: ColorGradeLutPreset::Neutral,
             aov_debug_view: AovDebugView::Final,
-            wind_strength: 0.22,
-            wind_dir: [0.82, 0.57],
+            wind_strength: crate::rhi_vk::stoneage_ultra_constants::FOREST_WIND_STRENGTH,
+            wind_dir: crate::rhi_vk::stoneage_ultra_constants::FOREST_WIND_DIR,
             rain_intensity: 0.0,
-            cloud_coverage: 0.52,
+            cloud_coverage: crate::rhi_vk::stoneage_ultra_constants::FOREST_CLOUD_COVERAGE,
             sea_level_y: 0.0,
-            ocean_choppiness: 1.15,
-            manual_exposure: 0.95,
-            lut_strength: 0.35,
+            ocean_choppiness: crate::rhi_vk::stoneage_ultra_constants::OCEAN_CASCADE_CHOPPINESS[2],
+            manual_exposure: crate::rhi_vk::stoneage_ultra_constants::MANUAL_EXPOSURE_ULTRA,
+            lut_strength: 0.0,
             focus_depth_rev_z: 0.0,
+            wetness: 0.0,
+            moon_phase: 0.5,
+            eclipse_progress: 2.0,
+            eclipse_totality: 0.0,
+            fog_tint: crate::rhi_vk::stoneage_ultra_constants::FOREST_FOG_TINT,
+            fog_start_distance: crate::rhi_vk::stoneage_ultra_constants::FOREST_FOG_START_M,
+            ground_bounce_albedo: crate::rhi_vk::stoneage_ultra_constants::FOREST_GROUND_BOUNCE,
         }
     }
 

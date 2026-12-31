@@ -214,9 +214,9 @@ pub(crate) fn record_postfx_tail(
     let e_pc = [
         disp_s[0],
         disp_s[1],
-        0.18,
-        0.35,
-        2.5,
+        crate::rhi_vk::stoneage_ultra_constants::AUTO_EXPOSURE_TARGET_KEY_DAY,
+        0.55,
+        1.45,
         0.35,
         if cfg.tonemap.use_auto_exposure {
             1.0

@@ -49,8 +49,12 @@ pub struct CpuMeshData {
 /// Supported uncompressed and block-compressed texture formats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextureFormat {
+    R8Unorm,
+    R32Float,
     Rgba8Unorm,
     Rgba8Srgb,
+    Rgba16Float,
+    Rgba32Float,
     Bc1RgbaUnorm,
     Bc1RgbaSrgb,
     Bc3RgbaUnorm,
@@ -65,7 +69,10 @@ impl TextureFormat {
     /// Returns `(block_width, block_height, bytes_per_block)`.
     pub fn block_info(self) -> (u32, u32, usize) {
         match self {
-            Self::Rgba8Unorm | Self::Rgba8Srgb => (1, 1, 4),
+            Self::R8Unorm => (1, 1, 1),
+            Self::R32Float | Self::Rgba8Unorm | Self::Rgba8Srgb => (1, 1, 4),
+            Self::Rgba16Float => (1, 1, 8),
+            Self::Rgba32Float => (1, 1, 16),
             Self::Bc1RgbaUnorm | Self::Bc1RgbaSrgb | Self::Bc4RUnorm => (4, 4, 8),
             Self::Bc3RgbaUnorm
             | Self::Bc3RgbaSrgb
@@ -100,6 +107,17 @@ pub struct CpuTextureData {
     pub height: u32,
     pub format: TextureFormat,
     pub mips: Vec<MipSlice>,
+    pub bytes: Vec<u8>,
+}
+
+/// Pure CPU 3D volume texture payload (e.g., precomputed atmosphere scattering or cloud noise).
+#[derive(Clone, Debug)]
+pub struct CpuTexture3dData {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub depth: u32,
+    pub format: TextureFormat,
     pub bytes: Vec<u8>,
 }
 

@@ -59,7 +59,10 @@ pub enum RuntimeKey {
     F8,
     F9,
     F10,
+    F11,
     F12,
+    AltLeft,
+    AltRight,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,6 +73,7 @@ pub enum InputEvent {
     MouseDelta { dx: f32, dy: f32 },
     MouseButton { button: u8, pressed: bool },
     CursorMoved { x: f32, y: f32 },
+    Resized { width: u32, height: u32 },
 }
 
 pub(crate) fn map_keycode(code: winit::keyboard::KeyCode) -> Option<RuntimeKey> {
@@ -117,7 +121,10 @@ pub(crate) fn map_keycode(code: winit::keyboard::KeyCode) -> Option<RuntimeKey> 
         KeyCode::F8 => Some(RuntimeKey::F8),
         KeyCode::F9 => Some(RuntimeKey::F9),
         KeyCode::F10 => Some(RuntimeKey::F10),
+        KeyCode::F11 => Some(RuntimeKey::F11),
         KeyCode::F12 => Some(RuntimeKey::F12),
+        KeyCode::AltLeft => Some(RuntimeKey::AltLeft),
+        KeyCode::AltRight => Some(RuntimeKey::AltRight),
         _ => None,
     }
 }
@@ -144,6 +151,7 @@ pub struct LoopConfig {
     pub max_duration_sec: Option<f64>,
     pub install_signal_handler: bool,
     pub hot_reload_bridge: Option<HotReloadBridge>,
+    pub display: crate::display::DisplayConfig,
 }
 
 impl std::fmt::Debug for LoopConfig {
@@ -173,6 +181,7 @@ impl Default for LoopConfig {
             max_duration_sec: None,
             install_signal_handler: true,
             hot_reload_bridge: None,
+            display: crate::display::DisplayConfig::default(),
         }
     }
 }
@@ -184,7 +193,46 @@ pub trait RuntimeApp {
     fn on_hot_reload(&mut self, _event: &HotReloadEvent, _renderer: &mut VkRenderer) {}
     fn on_fixed_tick(&mut self, dt_sec: f32, aspect: f32, shutdown: &ShutdownController);
     fn on_pre_render(&mut self, _renderer: &mut VkRenderer) {}
+    fn on_resize(&mut self, _width: u32, _height: u32) {}
     fn extract_frame(&self, alpha: f32) -> RenderFramePacket;
     fn on_frame_rendered(&mut self, _offscreen: Option<OffscreenFrameResult>) {}
     fn on_shutdown(&mut self, _summary: &RunSummary) {}
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_summary(
+    mode: RunMode,
+    device_name: String,
+    shutdown_reason: crate::shutdown::ShutdownReason,
+    total_frames: u64,
+    total_ticks: u64,
+    elapsed_sec: f64,
+    gpu_ms_sum: f64,
+    validation_errors: u32,
+    validation_warnings: u32,
+    lifecycle_trace: Vec<crate::shutdown::LifecyclePhase>,
+) -> RunSummary {
+    let avg_fps = if elapsed_sec > 0.0 {
+        total_frames as f64 / elapsed_sec
+    } else {
+        0.0
+    };
+    let avg_gpu_ms = if total_frames > 0 {
+        gpu_ms_sum / total_frames as f64
+    } else {
+        0.0
+    };
+    RunSummary {
+        mode,
+        device_name,
+        shutdown_reason,
+        total_frames,
+        total_ticks,
+        elapsed_sec,
+        avg_fps,
+        avg_gpu_ms,
+        validation_errors,
+        validation_warnings,
+        lifecycle_trace,
+    }
 }

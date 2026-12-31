@@ -34,8 +34,23 @@ pub(crate) struct UltraLightParamsGpu {
     pub ocean_caustics: [f32; 4],
     pub cluster_z: [f32; 4],
     pub cam_world_pos: [f32; 4],
+    pub weather_params: [f32; 4],
+    pub ground_bounce_sky: [f32; 4],
 }
-const _: () = assert!(std::mem::size_of::<UltraLightParamsGpu>() == 64);
+const _: () = assert!(std::mem::size_of::<UltraLightParamsGpu>() == 96);
+
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub(crate) struct CelestialEnvPc {
+    pub moon_phase: f32,
+    pub eclipse_progress: f32,
+    pub eclipse_totality: f32,
+    pub cloud_coverage_override: f32,
+    pub fog_tint_start: [f32; 4],
+    pub weather_wind: [f32; 4],
+    pub ground_bounce_flags: [f32; 4],
+}
+const _: () = assert!(std::mem::size_of::<CelestialEnvPc>() == 64);
 
 pub(crate) struct UltraDeferredResources {
     pub pool: vk::DescriptorPool,
@@ -60,6 +75,13 @@ pub(crate) struct UltraDeferredResources {
     pub prev_scene_mip_views: Vec<vk::ImageView>,
     pub multiscatter_lut: GpuImage,
     pub cloud_noise_3d: GpuImage3D,
+    pub moon_tex: GpuImage,
+    pub milky_way_tex: GpuImage,
+    pub precomp_trans_lut: Option<GpuImage>,
+    pub precomp_irr_lut: Option<GpuImage>,
+    pub precomp_scat_lut: Option<GpuImage3D>,
+    pub cloud_noise_from_dds: bool,
+    pub atmo_luts_from_dds: bool,
     pub froxel_raw: GpuImage3D,
     pub froxel_integrated: GpuImage3D,
     pub froxel_history: GpuImage3D,
@@ -156,7 +178,7 @@ impl UltraDeferredResources {
                         },
                         vk::DescriptorPoolSize {
                             ty: DT::COMBINED_IMAGE_SAMPLER,
-                            descriptor_count: 80,
+                            descriptor_count: 96,
                         },
                         vk::DescriptorPoolSize {
                             ty: DT::STORAGE_IMAGE,
@@ -248,6 +270,14 @@ impl UltraDeferredResources {
 
         let multiscatter_lut = GpuImage::create_2d(ctx, 32, 32, 1, f16, rw_u, asp)?;
         let cloud_noise_3d = GpuImage3D::create_with_format(ctx, 32, 32, 32, u8f, rw_u)?;
+        let moon_tex = GpuImage::upload_texture(
+            ctx,
+            &crate::procedural::build_solid_rgba_texture([220, 224, 236, 255]),
+        )?;
+        let milky_way_tex = GpuImage::upload_texture(
+            ctx,
+            &crate::procedural::build_solid_rgba_texture([0, 0, 0, 255]),
+        )?;
         let froxel_raw = GpuImage3D::create(ctx, FROXEL_W, FROXEL_H, FROXEL_D, rw_u)?;
         let froxel_integrated = GpuImage3D::create(ctx, FROXEL_W, FROXEL_H, FROXEL_D, rw_u)?;
         let froxel_history = GpuImage3D::create(ctx, FROXEL_W, FROXEL_H, FROXEL_D, rw_u)?;
@@ -293,6 +323,8 @@ impl UltraDeferredResources {
             &prev_scene_mip_views,
             &multiscatter_lut,
             &cloud_noise_3d,
+            &moon_tex,
+            &milky_way_tex,
             &froxel_raw,
             &froxel_integrated,
             &froxel_history,
@@ -327,6 +359,13 @@ impl UltraDeferredResources {
             prev_scene_mip_views,
             multiscatter_lut,
             cloud_noise_3d,
+            moon_tex,
+            milky_way_tex,
+            precomp_trans_lut: None,
+            precomp_irr_lut: None,
+            precomp_scat_lut: None,
+            cloud_noise_from_dds: false,
+            atmo_luts_from_dds: false,
             froxel_raw,
             froxel_integrated,
             froxel_history,
@@ -399,6 +438,17 @@ impl UltraDeferredResources {
         self.froxel_history.destroy(dev);
         self.froxel_integrated.destroy(dev);
         self.froxel_raw.destroy(dev);
+        if let Some(mut s) = self.precomp_scat_lut.take() {
+            s.destroy(dev);
+        }
+        if let Some(mut i) = self.precomp_irr_lut.take() {
+            i.destroy(dev);
+        }
+        if let Some(mut t) = self.precomp_trans_lut.take() {
+            t.destroy(dev);
+        }
+        self.milky_way_tex.destroy(dev);
+        self.moon_tex.destroy(dev);
         self.cloud_noise_3d.destroy(dev);
         self.multiscatter_lut.destroy(dev);
         for v in self.prev_scene_mip_views.drain(..) {

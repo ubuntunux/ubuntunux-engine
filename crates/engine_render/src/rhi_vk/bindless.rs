@@ -42,7 +42,7 @@ pub struct InstanceDataGpu {
 }
 const _: () = assert!(std::mem::size_of::<InstanceDataGpu>() == 176);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct MaterialDataGpu {
     pub base_color_factor: [f32; 4],

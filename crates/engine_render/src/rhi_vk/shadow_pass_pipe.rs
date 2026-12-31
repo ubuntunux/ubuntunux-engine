@@ -223,8 +223,8 @@ pub(crate) fn build_depth_pipe(
         .cull_mode(cull_mode)
         .front_face(vk::FrontFace::CLOCKWISE)
         .depth_bias_enable(true)
-        .depth_bias_constant_factor(1.25)
-        .depth_bias_slope_factor(1.75)
+        .depth_bias_constant_factor(crate::rhi_vk::stoneage_ultra_constants::CSM_CONSTANT_BIAS)
+        .depth_bias_slope_factor(crate::rhi_vk::stoneage_ultra_constants::CSM_SLOPE_BIAS)
         .line_width(1.0);
     let ms = vk::PipelineMultisampleStateCreateInfo::default()
         .rasterization_samples(vk::SampleCountFlags::TYPE_1);

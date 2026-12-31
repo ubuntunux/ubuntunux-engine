@@ -51,16 +51,13 @@ fn default_mouse_sens() -> f32 {
     0.0025
 }
 fn default_render_scale() -> f32 {
-    0.67
-}
-fn default_true() -> bool {
-    true
+    1.0
 }
 fn default_width() -> u32 {
-    1280
+    1920
 }
 fn default_height() -> u32 {
-    720
+    1080
 }
 
 /// Additive-only graphics preset & post-fx options stored in `options.json`.
@@ -100,10 +97,10 @@ impl Default for GraphicsOptionsConfig {
             enable_bloom: true,
             enable_dof: true,
             enable_motion_blur: true,
-            enable_outline: true,
+            enable_outline: false,
             enable_retro_16bit: false,
             tonemap: "agx_punchy".to_owned(),
-            lut_preset: "vibrant".to_owned(),
+            lut_preset: "none".to_owned(),
         }
     }
 }
@@ -123,6 +120,8 @@ pub struct UserOptionsConfig {
     pub vsync: bool,
     pub window_width: u32,
     pub window_height: u32,
+    pub window_mode: crate::display::WindowMode,
+    pub monitor_index: Option<usize>,
     pub graphics: GraphicsOptionsConfig,
     #[serde(flatten)]
     pub unknown_fields: BTreeMap<String, serde_json::Value>,
@@ -139,9 +138,11 @@ impl Default for UserOptionsConfig {
             mouse_sensitivity: default_mouse_sens(),
             render_scale: default_render_scale(),
             upscaler_mode: OptionsUpscalerMode::TaauRcas,
-            vsync: default_true(),
+            vsync: false,
             window_width: default_width(),
             window_height: default_height(),
+            window_mode: crate::display::WindowMode::FullScreenBorderless,
+            monitor_index: None,
             graphics: GraphicsOptionsConfig::default(),
             unknown_fields: BTreeMap::new(),
         }

@@ -9,12 +9,11 @@ use engine_render::{RenderError, ShaderBinaryPair, VkRenderer};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::window::{Window, WindowId};
 
 /// Runs the fixed-timestep engine execution loop with deterministic lifecycle
 /// transitions (`Initializing -> Running -> Draining -> ShuttingDown -> Terminated`).
@@ -46,7 +45,7 @@ pub fn run_engine_loop(
                     app.extract_frame(1.0)
                 },
             )?;
-            let summary = build_summary(
+            let summary = crate::runner_types::build_summary(
                 RunMode::Headless,
                 rep.device_name,
                 shutdown
@@ -151,7 +150,7 @@ fn run_headless_loop(
     let (validation_errors, validation_warnings) = renderer.validation_counts();
     trace.push(LifecyclePhase::ShuttingDown);
 
-    let mut summary = build_summary(
+    let mut summary = crate::runner_types::build_summary(
         RunMode::Headless,
         device_name,
         shutdown
@@ -189,6 +188,7 @@ struct WindowedHost<'a> {
     validation_warnings: u32,
     width: u32,
     height: u32,
+    alt_held: bool,
     trace: Vec<LifecyclePhase>,
     fatal_error: Option<RuntimeError>,
     finalized: bool,
@@ -235,7 +235,7 @@ impl WindowedHost<'_> {
                 .shutdown
                 .reason()
                 .unwrap_or(ShutdownReason::WindowClosed);
-            let mut summary = build_summary(
+            let mut summary = crate::runner_types::build_summary(
                 RunMode::Windowed,
                 self.device_name.clone(),
                 reason,
@@ -259,7 +259,7 @@ impl WindowedHost<'_> {
             return summary;
         }
         let elapsed_sec = self.start_instant.elapsed().as_secs_f64();
-        build_summary(
+        crate::runner_types::build_summary(
             RunMode::Windowed,
             self.device_name.clone(),
             self.shutdown
@@ -281,12 +281,11 @@ impl ApplicationHandler for WindowedHost<'_> {
         if self.window.is_some() || self.fatal_error.is_some() {
             return;
         }
-        let attrs = WindowAttributes::default()
-            .with_title(self.config.title.clone())
-            .with_inner_size(LogicalSize::new(
-                f64::from(self.config.renderer.width),
-                f64::from(self.config.renderer.height),
-            ));
+        let attrs = crate::display::configure_window_attributes(
+            self.config.title.clone(),
+            event_loop,
+            &self.config.display,
+        );
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(err) => {
@@ -298,6 +297,7 @@ impl ApplicationHandler for WindowedHost<'_> {
                 return;
             }
         };
+        crate::display::apply_window_mode(&window, event_loop, &self.config.display);
 
         let size = window.inner_size();
         self.width = size.width.max(1);
@@ -364,6 +364,20 @@ impl ApplicationHandler for WindowedHost<'_> {
                     && let PhysicalKey::Code(code) = key_ev.physical_key
                     && let Some(key) = map_keycode(code)
                 {
+                    if matches!(key, RuntimeKey::AltLeft | RuntimeKey::AltRight) {
+                        self.alt_held = pressed;
+                    }
+                    if pressed
+                        && (key == RuntimeKey::F11 || (self.alt_held && key == RuntimeKey::Enter))
+                        && let Some(window) = self.window.as_ref()
+                    {
+                        crate::display::toggle_borderless_windowed(
+                            window,
+                            event_loop,
+                            &mut self.config.display,
+                        );
+                        return;
+                    }
                     if pressed && key == RuntimeKey::Escape {
                         self.shutdown.request(ShutdownReason::UserEscape);
                         event_loop.exit();
@@ -403,6 +417,14 @@ impl ApplicationHandler for WindowedHost<'_> {
                 }
                 self.width = new_size.width;
                 self.height = new_size.height;
+                self.app.on_resize(self.width, self.height);
+                self.app.on_input(
+                    InputEvent::Resized {
+                        width: self.width,
+                        height: self.height,
+                    },
+                    &self.shutdown,
+                );
                 if let Some(renderer) = self.renderer.as_mut()
                     && let Err(err) = renderer.resize_window(self.width, self.height)
                 {
@@ -530,6 +552,7 @@ fn run_windowed_loop(
         validation_warnings: 0,
         width,
         height,
+        alt_held: false,
         trace: vec![LifecyclePhase::Initializing],
         fatal_error: None,
         finalized: false,
@@ -544,42 +567,4 @@ fn run_windowed_loop(
         return Err(err);
     }
     Ok(summary)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_summary(
-    mode: RunMode,
-    device_name: String,
-    shutdown_reason: ShutdownReason,
-    total_frames: u64,
-    total_ticks: u64,
-    elapsed_sec: f64,
-    gpu_ms_sum: f64,
-    validation_errors: u32,
-    validation_warnings: u32,
-    lifecycle_trace: Vec<LifecyclePhase>,
-) -> RunSummary {
-    let avg_fps = if elapsed_sec > 0.0 {
-        total_frames as f64 / elapsed_sec
-    } else {
-        0.0
-    };
-    let avg_gpu_ms = if total_frames > 0 {
-        gpu_ms_sum / total_frames as f64
-    } else {
-        0.0
-    };
-    RunSummary {
-        mode,
-        device_name,
-        shutdown_reason,
-        total_frames,
-        total_ticks,
-        elapsed_sec,
-        avg_fps,
-        avg_gpu_ms,
-        validation_errors,
-        validation_warnings,
-        lifecycle_trace,
-    }
 }

@@ -154,6 +154,7 @@ pub fn run_phase7a_verify(shaders_dir: Option<PathBuf>, out_dir: PathBuf) -> Res
                 fog_density: 0.004,
                 ocean_enabled: false,
                 sea_level_y: 0.0,
+                ..EnvironmentFrameState::default()
             },
             opaque_draws: vec![
                 make_draw(

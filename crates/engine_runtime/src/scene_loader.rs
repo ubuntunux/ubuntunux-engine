@@ -11,6 +11,144 @@ use sim_world::{RenderMeshBinding, SimWorld};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SceneEnvironmentDto {
+    #[serde(default = "default_tod")]
+    pub time_of_day_hours: f32,
+    #[serde(default = "default_sun_dir")]
+    pub sun_direction: [f32; 3],
+    #[serde(default = "default_sun_color")]
+    pub sun_color: [f32; 3],
+    #[serde(default = "default_one")]
+    pub sun_intensity: f32,
+    #[serde(default = "default_moon_color")]
+    pub moon_color: [f32; 3],
+    #[serde(default = "default_cloud_cov")]
+    pub cloud_coverage: f32,
+    #[serde(default = "default_fog_density")]
+    pub fog_density: f32,
+    #[serde(default = "default_fog_tint")]
+    pub fog_tint: [f32; 3],
+    #[serde(default = "default_fog_start")]
+    pub fog_start_distance: f32,
+    #[serde(default = "default_ground_bounce")]
+    pub ground_bounce_albedo: [f32; 3],
+    #[serde(default = "default_wind_dir")]
+    pub wind_direction: [f32; 2],
+    #[serde(default = "default_wind_strength")]
+    pub wind_strength: f32,
+    #[serde(default = "default_one")]
+    pub wind_speed: f32,
+    #[serde(default)]
+    pub wetness: f32,
+    #[serde(default)]
+    pub rain_intensity: f32,
+    #[serde(default = "default_moon_phase")]
+    pub moon_phase: f32,
+    #[serde(default = "default_eclipse_progress")]
+    pub eclipse_progress: f32,
+    #[serde(default)]
+    pub eclipse_totality: f32,
+    #[serde(default)]
+    pub ocean_enabled: bool,
+    #[serde(default)]
+    pub sea_level_y: f32,
+}
+
+impl Default for SceneEnvironmentDto {
+    fn default() -> Self {
+        Self {
+            time_of_day_hours: default_tod(),
+            sun_direction: default_sun_dir(),
+            sun_color: default_sun_color(),
+            sun_intensity: 1.0,
+            moon_color: default_moon_color(),
+            cloud_coverage: default_cloud_cov(),
+            fog_density: default_fog_density(),
+            fog_tint: default_fog_tint(),
+            fog_start_distance: default_fog_start(),
+            ground_bounce_albedo: default_ground_bounce(),
+            wind_direction: default_wind_dir(),
+            wind_strength: default_wind_strength(),
+            wind_speed: 1.0,
+            wetness: 0.0,
+            rain_intensity: 0.0,
+            moon_phase: default_moon_phase(),
+            eclipse_progress: default_eclipse_progress(),
+            eclipse_totality: 0.0,
+            ocean_enabled: false,
+            sea_level_y: 0.0,
+        }
+    }
+}
+
+impl SceneEnvironmentDto {
+    pub fn to_environment_frame_state(&self) -> core_schema::EnvironmentFrameState {
+        core_schema::EnvironmentFrameState {
+            time_of_day_hours: self.time_of_day_hours,
+            sun_direction: Vec3::from(self.sun_direction),
+            sun_intensity: self.sun_intensity,
+            fog_density: self.fog_density,
+            ocean_enabled: self.ocean_enabled,
+            sea_level_y: self.sea_level_y,
+            sun_color: self.sun_color,
+            moon_color: self.moon_color,
+            cloud_coverage: self.cloud_coverage,
+            fog_tint: self.fog_tint,
+            fog_start_distance: self.fog_start_distance,
+            ground_bounce_albedo: self.ground_bounce_albedo,
+            wind_direction: self.wind_direction,
+            wind_strength: self.wind_strength,
+            wind_speed: self.wind_speed,
+            wetness: self.wetness,
+            rain_intensity: self.rain_intensity,
+            moon_phase: self.moon_phase,
+            eclipse_progress: self.eclipse_progress,
+            eclipse_totality: self.eclipse_totality,
+        }
+    }
+}
+
+fn default_tod() -> f32 {
+    10.5
+}
+fn default_sun_dir() -> [f32; 3] {
+    [0.45, 0.78, 0.43]
+}
+fn default_sun_color() -> [f32; 3] {
+    [1.25, 1.18, 1.06]
+}
+fn default_moon_color() -> [f32; 3] {
+    [0.085, 0.105, 0.165]
+}
+fn default_cloud_cov() -> f32 {
+    0.58
+}
+fn default_fog_density() -> f32 {
+    0.0020
+}
+fn default_fog_tint() -> [f32; 3] {
+    [0.42, 0.62, 0.88]
+}
+fn default_fog_start() -> f32 {
+    35.0
+}
+fn default_ground_bounce() -> [f32; 3] {
+    [0.46, 0.42, 0.28]
+}
+fn default_wind_dir() -> [f32; 2] {
+    [1.0, 0.0]
+}
+fn default_wind_strength() -> f32 {
+    0.30
+}
+fn default_moon_phase() -> f32 {
+    0.5
+}
+fn default_eclipse_progress() -> f32 {
+    2.0
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SceneFileDto {
     #[serde(default)]
     pub schema_version: u32,
@@ -19,6 +157,8 @@ pub struct SceneFileDto {
     pub dummy_placeholder: bool,
     #[serde(default)]
     pub hfield_path: Option<String>,
+    #[serde(default)]
+    pub environment: Option<SceneEnvironmentDto>,
     #[serde(default)]
     pub actors: Vec<SceneActorDto>,
     #[serde(default)]
@@ -123,6 +263,7 @@ pub struct LoadedSceneActor {
 pub struct LoadedSceneRuntime {
     pub scene_path: String,
     pub scene_id: String,
+    pub environment: SceneEnvironmentDto,
     pub hfield: Option<HeightFieldDto>,
     pub actors: Vec<LoadedSceneActor>,
     pub lights: Vec<SceneLightDto>,
@@ -175,8 +316,23 @@ impl SceneRuntimeLoader {
                 albedo_texture_path = mat
                     .material_parameters
                     .get("textureBase")
+                    .or_else(|| mat.material_parameters.get("albedo_texture"))
                     .and_then(|v| v.as_str())
                     .map(str::to_owned);
+                for key in [
+                    "textureBase",
+                    "textureNormal",
+                    "textureMaterial",
+                    "textureEmissive",
+                    "albedo_texture",
+                    "normal_texture",
+                    "orm_texture",
+                    "emissive_texture",
+                ] {
+                    if let Some(p) = mat.material_parameters.get(key).and_then(|v| v.as_str()) {
+                        tracked_paths.push(p.to_owned());
+                    }
+                }
             }
 
             let model_path = format!("assets/models/{}.model", a.id);
@@ -224,6 +380,7 @@ impl SceneRuntimeLoader {
         Ok(LoadedSceneRuntime {
             scene_path: scene_path.to_owned(),
             scene_id: dto.scene_id,
+            environment: dto.environment.unwrap_or_default(),
             hfield,
             actors,
             lights: dto.lights,
@@ -315,5 +472,36 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(loaded.reload_generation, 1);
+    }
+
+    #[test]
+    fn asset_layer_project_override_shadows_engine_base_matinst() {
+        use crate::vfs::open_project_vfs;
+        use std::fs;
+        let base = std::env::temp_dir().join(format!("ubx_layer_ov_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let eng_dir = base.join("engine/assets/material_instances");
+        let game_dir = base.join("game/assets/material_instances");
+        fs::create_dir_all(&eng_dir).unwrap();
+        fs::create_dir_all(&game_dir).unwrap();
+        fs::write(
+            base.join("engine/asset_layer.json"),
+            r#"{"schema_version":1,"layer_id":"engine","kind":"engine","mounts":[{"prefix":"assets","dir":"assets"}],"source_dir":"assets_src","parents":[],"allowed_overrides":[]}"#,
+        )
+        .unwrap();
+        fs::write(
+            base.join("game/asset_layer.json"),
+            r#"{"schema_version":1,"layer_id":"game","kind":"game","mounts":[{"prefix":"assets","dir":"assets"}],"source_dir":"assets_src","parents":["../engine"],"allowed_overrides":["assets/material_instances/rock.matinst"]}"#,
+        )
+        .unwrap();
+        fs::write(eng_dir.join("rock.matinst"), br#"{"roughness":0.9}"#).unwrap();
+        fs::write(game_dir.join("rock.matinst"), br#"{"roughness":0.35}"#).unwrap();
+
+        let (vfs, _stack) = open_project_vfs(&base.join("game")).expect("open layer stack");
+        let bytes = vfs
+            .read_bytes("assets/material_instances/rock.matinst")
+            .expect("read overridden matinst");
+        assert!(String::from_utf8_lossy(&bytes).contains("0.35"));
+        let _ = fs::remove_dir_all(&base);
     }
 }

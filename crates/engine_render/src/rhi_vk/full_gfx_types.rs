@@ -66,6 +66,7 @@ pub struct FullGraphicsShaderBlobs {
     pub ultra_aov_view_spv: Vec<u32>,
     pub sprite_2d: ShaderBinaryPair,
     pub debug_wire: ShaderBinaryPair,
+    pub ui_component: ShaderBinaryPair,
 }
 
 /// Optional per-frame extra inputs for the unified full-graphics pipeline.
@@ -79,6 +80,7 @@ pub struct FullGraphicsFrameExtras {
     pub custom_ribbon_verts: Vec<FxVertex>,
     pub particle_bursts: Vec<GpuParticleState>,
     pub debug_wires: Vec<DebugWireVertex>,
+    pub styled_ui_quads: Vec<crate::rhi_vk::StyledUiQuadGpu>,
     pub time_sec: f32,
 }
 
@@ -95,6 +97,7 @@ impl Default for FullGraphicsFrameExtras {
             custom_ribbon_verts: Vec::new(),
             particle_bursts: Vec::new(),
             debug_wires: Vec::new(),
+            styled_ui_quads: Vec::new(),
             time_sec: 0.0,
         }
     }
@@ -119,7 +122,11 @@ pub(crate) fn postfx_config_from_runtime(
         taau: TaauRcasConfig {
             enabled: true,
             history_weight: if cfg.render_scale >= 0.99 { 0.82 } else { 0.78 },
-            rcas_sharpness: if cfg.render_scale >= 0.99 { 0.25 } else { 0.38 },
+            rcas_sharpness: if cfg.render_scale >= 0.99 {
+                crate::rhi_vk::stoneage_ultra_constants::RCAS_SHARPNESS_NATIVE
+            } else {
+                crate::rhi_vk::stoneage_ultra_constants::RCAS_SHARPNESS_UPSCALED
+            },
             reset_history: false,
         },
         rcas_enabled: true,
@@ -131,17 +138,17 @@ pub(crate) fn postfx_config_from_runtime(
         dof: BokehDofConfig {
             enabled: cfg.enable_dof,
             focus_depth_rev_z: cfg.focus_depth_rev_z,
-            coc_scale: 12.0,
-            max_radius_px: 3.5,
+            coc_scale: 1.2,
+            max_radius_px: 2.5,
         },
         bloom_rays: BloomGodRaysConfig {
             bloom_enabled: cfg.enable_bloom,
             bloom_threshold: 1.25,
-            bloom_intensity: 0.22,
+            bloom_intensity: crate::rhi_vk::stoneage_ultra_constants::BLOOM_INTENSITY_ULTRA,
             god_rays_enabled: cfg.enable_god_rays,
             sun_uv,
-            god_rays_density: 0.82,
-            god_rays_decay: 0.93,
+            god_rays_density: crate::rhi_vk::stoneage_ultra_constants::GOD_RAYS_DENSITY_ULTRA,
+            god_rays_decay: crate::rhi_vk::stoneage_ultra_constants::GOD_RAYS_DECAY_ULTRA,
             god_rays_intensity: 0.20,
         },
         tonemap: TonemapGradeConfig {
@@ -150,7 +157,7 @@ pub(crate) fn postfx_config_from_runtime(
             manual_exposure: cfg.manual_exposure,
             lut_preset: cfg.lut_preset,
             lut_strength: cfg.lut_strength,
-            vignette_strength: 0.26,
+            vignette_strength: crate::rhi_vk::stoneage_ultra_constants::VIGNETTE_STRENGTH_ULTRA,
         },
         outline: StylizedOutlineConfig {
             enabled: cfg.enable_outline,
@@ -168,7 +175,7 @@ pub(crate) fn postfx_config_from_runtime(
 
 pub(crate) fn gi_config_from_runtime(cfg: &FullGraphicsRuntimeConfig) -> ScreenSpaceGiConfig {
     ScreenSpaceGiConfig {
-        gtao_radius_m: 1.8,
+        gtao_radius_m: crate::rhi_vk::stoneage_ultra_constants::GTAO_RADIUS_ULTRA,
         gtao_power: 1.35,
         gtao_bias: 0.08,
         ssr_max_distance_m: 26.0,

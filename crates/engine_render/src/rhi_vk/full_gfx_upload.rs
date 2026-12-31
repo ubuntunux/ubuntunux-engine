@@ -9,10 +9,81 @@ use core_math::Vec3;
 use core_schema::DrawItem;
 use std::collections::BTreeMap;
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn insert_material_instance(
+    mat_slots: &mut BTreeMap<AssetGuid, RegisteredMatEntry>,
+    mat_list: &mut Vec<crate::rhi_vk::bindless::MaterialDataGpu>,
+    tex_slots: &BTreeMap<AssetGuid, u32>,
+    guid: AssetGuid,
+    mut gpu_mat: crate::rhi_vk::bindless::MaterialDataGpu,
+    archetype: SurfaceArchetype,
+    tex_slots_0: [Option<AssetGuid>; 4],
+    tex_slots_1: [Option<AssetGuid>; 4],
+    max_materials: usize,
+) {
+    for (i, t) in tex_slots_0.iter().enumerate() {
+        if let Some(g) = t
+            && let Some(&s) = tex_slots.get(g)
+        {
+            gpu_mat.textures_0[i] = s;
+        }
+    }
+    for (i, t) in tex_slots_1.iter().enumerate() {
+        if let Some(g) = t
+            && let Some(&s) = tex_slots.get(g)
+        {
+            gpu_mat.textures_1[i] = s;
+        }
+    }
+    if let Some(entry) = mat_slots.get_mut(&guid) {
+        entry.archetype = archetype;
+        entry.tex_slots_0 = tex_slots_0;
+        entry.tex_slots_1 = tex_slots_1;
+        if let Some(m) = mat_list.get_mut(entry.slot as usize) {
+            *m = gpu_mat;
+        }
+    } else if mat_list.len() < max_materials {
+        let slot = mat_list.len() as u32;
+        mat_list.push(gpu_mat);
+        mat_slots.insert(
+            guid,
+            RegisteredMatEntry {
+                slot,
+                archetype,
+                tex_slots_0,
+                tex_slots_1,
+            },
+        );
+    }
+}
+
+pub(crate) fn rebind_material_texture_slot(
+    mat_slots: &BTreeMap<AssetGuid, RegisteredMatEntry>,
+    mat_list: &mut [crate::rhi_vk::bindless::MaterialDataGpu],
+    guid: AssetGuid,
+    slot: u32,
+) {
+    for entry in mat_slots.values() {
+        if let Some(m) = mat_list.get_mut(entry.slot as usize) {
+            for (i, t) in entry.tex_slots_0.iter().enumerate() {
+                if *t == Some(guid) {
+                    m.textures_0[i] = slot;
+                }
+            }
+            for (i, t) in entry.tex_slots_1.iter().enumerate() {
+                if *t == Some(guid) {
+                    m.textures_1[i] = slot;
+                }
+            }
+        }
+    }
+}
+
 pub(crate) struct RegisteredMatEntry {
     pub slot: u32,
     pub archetype: SurfaceArchetype,
-    pub albedo_tex: Option<AssetGuid>,
+    pub tex_slots_0: [Option<AssetGuid>; 4],
+    pub tex_slots_1: [Option<AssetGuid>; 4],
 }
 
 pub(crate) struct BucketedInstances {

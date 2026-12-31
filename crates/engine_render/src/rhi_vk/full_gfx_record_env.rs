@@ -28,6 +28,8 @@ pub(crate) fn record_bake_ultra_luts_once(
     let wr = vk::AccessFlags2::SHADER_WRITE;
     let rd = vk::AccessFlags2::SHADER_READ;
 
+    // Always initialize procedural LUTs so `ibl` and `multiscatter_stage` see SHADER_READ_ONLY_OPTIMAL;
+    // `atmo_comp_stage` bindings 1/2/3/10/11/12 still sample the uploaded StoneAge DDS textures.
     record_bake_luts_once(d, cmd, &t.fx);
     ibl.record_bake_brdf_once(d, cmd);
     barrier_color(
@@ -50,58 +52,60 @@ pub(crate) fn record_bake_ultra_luts_once(
         comp,
     );
 
-    cmd_image_barrier2_ex(
-        d,
-        cmd,
-        t.ultra.cloud_noise_3d.image,
-        vk::ImageAspectFlags::COLOR,
-        0,
-        1,
-        0,
-        1,
-        vk::QUEUE_FAMILY_IGNORED,
-        vk::QUEUE_FAMILY_IGNORED,
-        vk::ImageLayout::UNDEFINED,
-        vk::ImageLayout::GENERAL,
-        comp,
-        vk::AccessFlags2::NONE,
-        comp,
-        wr,
-    );
-    unsafe {
-        d.cmd_bind_pipeline(
+    if !t.ultra.cloud_noise_from_dds {
+        cmd_image_barrier2_ex(
+            d,
             cmd,
-            vk::PipelineBindPoint::COMPUTE,
-            t.ultra.cloud_noise_stage.pipeline,
-        );
-        d.cmd_bind_descriptor_sets(
-            cmd,
-            vk::PipelineBindPoint::COMPUTE,
-            t.ultra.cloud_noise_stage.pipe_layout,
+            t.ultra.cloud_noise_3d.image,
+            vk::ImageAspectFlags::COLOR,
             0,
-            &[t.ultra.cloud_noise_stage.desc_set],
-            &[],
+            1,
+            0,
+            1,
+            vk::QUEUE_FAMILY_IGNORED,
+            vk::QUEUE_FAMILY_IGNORED,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+            comp,
+            vk::AccessFlags2::NONE,
+            comp,
+            wr,
         );
-        d.cmd_dispatch(cmd, 8, 8, 8);
+        unsafe {
+            d.cmd_bind_pipeline(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                t.ultra.cloud_noise_stage.pipeline,
+            );
+            d.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                t.ultra.cloud_noise_stage.pipe_layout,
+                0,
+                &[t.ultra.cloud_noise_stage.desc_set],
+                &[],
+            );
+            d.cmd_dispatch(cmd, 8, 8, 8);
+        }
+        cmd_image_barrier2_ex(
+            d,
+            cmd,
+            t.ultra.cloud_noise_3d.image,
+            vk::ImageAspectFlags::COLOR,
+            0,
+            1,
+            0,
+            1,
+            vk::QUEUE_FAMILY_IGNORED,
+            vk::QUEUE_FAMILY_IGNORED,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            comp,
+            wr,
+            comp,
+            rd,
+        );
     }
-    cmd_image_barrier2_ex(
-        d,
-        cmd,
-        t.ultra.cloud_noise_3d.image,
-        vk::ImageAspectFlags::COLOR,
-        0,
-        1,
-        0,
-        1,
-        vk::QUEUE_FAMILY_IGNORED,
-        vk::QUEUE_FAMILY_IGNORED,
-        vk::ImageLayout::GENERAL,
-        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-        comp,
-        wr,
-        comp,
-        rd,
-    );
 
     record_init_temporal_histories(d, cmd, t);
     t.luts_baked = true;
@@ -167,8 +171,8 @@ pub(crate) fn record_froxel_and_atmo(
         .to_bits(),
         0,
         args.time_sec.to_bits(),
-        1.6_f32.to_bits(),
-        110.0_f32.to_bits(),
+        1.0_f32.to_bits(),
+        crate::rhi_vk::stoneage_ultra_constants::FROXEL_FAR_M.to_bits(),
     ];
     unsafe {
         d.cmd_bind_pipeline(
@@ -234,7 +238,12 @@ pub(crate) fn record_froxel_and_atmo(
         comp,
         wr,
     );
-    let int_pc = [110.0_f32, 0.45, 0.0, 0.0];
+    let int_pc = [
+        crate::rhi_vk::stoneage_ultra_constants::FROXEL_FAR_M,
+        0.45,
+        crate::rhi_vk::stoneage_ultra_constants::FROXEL_NEAR_M,
+        0.0,
+    ];
     t.ultra
         .frox_int_stage
         .dispatch(d, cmd, as_pod_bytes(&int_pc), FROXEL_W, FROXEL_H);
@@ -278,7 +287,13 @@ pub(crate) fn record_froxel_and_atmo(
         wr,
         comp,
     );
-    t.ultra.atmo_comp_stage.dispatch(d, cmd, &[], iw, ih);
+    t.ultra.atmo_comp_stage.dispatch(
+        d,
+        cmd,
+        as_pod_bytes(std::slice::from_ref(&args.env_celestial)),
+        iw,
+        ih,
+    );
     profiler.end_pass(d, cmd, p);
 
     let p = profiler.begin_pass(d, cmd, "prev_scene_hdr_mips");

@@ -8,6 +8,7 @@ mod audio_device;
 mod bridge;
 mod clock;
 mod console_overlay;
+pub mod display;
 mod input_devices;
 mod live_link;
 mod net;

@@ -9,6 +9,7 @@ mod capture;
 mod filmstrip;
 pub mod font;
 pub mod lod;
+pub mod material_instance;
 pub mod passes;
 mod procedural;
 pub mod render_graph;
@@ -22,7 +23,9 @@ pub mod ssim;
 pub mod ultra_showcase;
 pub mod upscaler;
 
-pub use assets::{load_dds_texture, load_gltf_static_mesh};
+pub use assets::{
+    load_dds_texture, load_dds_texture_3d, load_gltf_static_mesh, pack_cloud_and_noise_3d_rgba8,
+};
 pub use assets_skinned::{
     CpuSkinnedMeshData, SkinnedVertex, load_gltf_anim_clip, load_gltf_skinned_mesh,
     skeleton_data_to_asset,
@@ -31,8 +34,12 @@ pub use capture::{
     compute_camera_relative_matrices, decode_rgba8_png, encode_rgba8_png, project_entity_bboxes,
 };
 pub use filmstrip::{FilmstripTileInput, apply_debug_aov, compose_filmstrip_grid};
-pub use font::{DynamicFontAtlas, GlyphEntry, KOREAN_FONT_CANDIDATE_PATHS, s_curve_alpha_lut};
+pub use font::{
+    DynamicFontAtlas, ExtractedFontMeta, ExtractedGlyphMeta, GlyphEntry,
+    KOREAN_FONT_CANDIDATE_PATHS, s_curve_alpha_lut, stoneage_perceptual_alpha_lut,
+};
 pub use lod::{CdlodMorph, SseLodSelector, StbnCrossfade, octahedral_decode, octahedral_encode};
+pub use material_instance::{ParsedMaterialInstance, parse_matinst_json};
 pub use passes::{
     AovChannelMode, AovInspectConfig, AovInspectorFeature, AovPushConstants, AovTargetInfo,
     AovViewType, AtmosphereParams, BloomGodRaysConfig, BloomGodRaysFeature, BokehDofConfig,
@@ -67,9 +74,10 @@ pub use rg_executor::{
     build_runtime_frame_graph, execute_compiled_graph,
 };
 pub use rhi::{
-    CpuMeshData, CpuTextureData, MaterialParams, MipSlice, OffscreenFrameResult, RenderError,
-    RendererConfig, ShaderBinaryPair, StaticVertex, TextureFormat, WindowFrameMetrics,
+    CpuMeshData, CpuTexture3dData, CpuTextureData, MaterialParams, MipSlice, OffscreenFrameResult,
+    RenderError, RendererConfig, ShaderBinaryPair, StaticVertex, TextureFormat, WindowFrameMetrics,
 };
+pub use rhi_vk::stoneage_ultra_constants;
 pub use rhi_vk::{
     AovDebugView, CubeImage, DebugWireGpuPipe, DebugWirePushConstants, DeferredLightingPass,
     DeferredPassReport, DynamicCubemapIbl, EnvironmentPassReport, EnvironmentScenePass,
@@ -80,8 +88,9 @@ pub use rhi_vk::{
     Phase7cShaderBlobs, Phase7dShaderBlobs, Phase7eShaderBlobs, Phase7fShaderBlobs,
     Phase9bShaderBlobs, PostFxChainConfig, PostFxChainPass, PostFxPassReport, RenderQualityPreset,
     SHADING_DEFAULT_LIT, SHADING_FOLIAGE, SHADING_STYLIZED_TOON, SHADING_SUBSURFACE_FACE,
-    SHADING_UNLIT, Sprite2dGpuPipe, Sprite2dPushConstants, SurfaceArchetype, TransferBenchResult,
-    TranslucentDrawRef, VkRenderer, compute_timestamp_mask, screen_ortho_vk, timestamp_ticks_to_ms,
+    SHADING_UNLIT, Sprite2dGpuPipe, Sprite2dPushConstants, StyledUiQuadGpu, SurfaceArchetype,
+    TransferBenchResult, TranslucentDrawRef, UiComponentGpuPipe, UiComponentPushConstants,
+    VkRenderer, compute_timestamp_mask, screen_ortho_vk, timestamp_ticks_to_ms,
 };
 pub use skinning::{
     AnimationPose, BoneDef, BoneSocketDef, FaceAtlasUv, MAX_SKIN_BONES, MasterPoseSync,
@@ -220,6 +229,63 @@ mod tests {
         assert_eq!(tex.width, 4);
         assert_eq!(tex.height, 4);
         assert_eq!(tex.mips.len(), 1);
+    }
+
+    #[test]
+    fn loads_real_stoneage_converted_dx10_dds_if_present() {
+        let base = std::path::Path::new("../../assets");
+        if !base
+            .join("textures/precomputed_atmosphere/cloud_3d.dds")
+            .is_file()
+        {
+            return;
+        }
+        let mut io = InMemoryAssetIo::new();
+        for rel in [
+            "textures/precomputed_atmosphere/transmittance.dds",
+            "textures/precomputed_atmosphere/irradiance.dds",
+            "textures/precomputed_atmosphere/scattering.dds",
+            "textures/precomputed_atmosphere/cloud_3d.dds",
+            "textures/precomputed_atmosphere/noise_3d.dds",
+            "textures/sky/moon.dds",
+            "textures/sky/milky_way.dds",
+        ] {
+            let bytes = std::fs::read(base.join(rel)).expect("read dds");
+            io.insert(rel, bytes).unwrap();
+        }
+        let t = load_dds_texture(
+            &io,
+            "textures/precomputed_atmosphere/transmittance.dds",
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            (t.width, t.height, t.format),
+            (256, 64, TextureFormat::Rgba32Float)
+        );
+        let irr =
+            load_dds_texture(&io, "textures/precomputed_atmosphere/irradiance.dds", false).unwrap();
+        assert_eq!(
+            (irr.width, irr.height, irr.format),
+            (64, 16, TextureFormat::Rgba32Float)
+        );
+        let sc =
+            load_dds_texture_3d(&io, "textures/precomputed_atmosphere/scattering.dds").unwrap();
+        assert_eq!(
+            (sc.width, sc.height, sc.depth, sc.format),
+            (256, 128, 32, TextureFormat::Rgba32Float)
+        );
+        let c3 = load_dds_texture_3d(&io, "textures/precomputed_atmosphere/cloud_3d.dds").unwrap();
+        let n3 = load_dds_texture_3d(&io, "textures/precomputed_atmosphere/noise_3d.dds").unwrap();
+        assert_eq!(
+            (c3.width, c3.height, c3.depth, c3.format),
+            (128, 128, 128, TextureFormat::R32Float)
+        );
+        let packed = pack_cloud_and_noise_3d_rgba8(&c3, &n3).unwrap();
+        assert_eq!(packed.format, TextureFormat::Rgba8Unorm);
+        assert_eq!(packed.bytes.len(), 128 * 128 * 128 * 4);
+        assert!(load_dds_texture(&io, "textures/sky/moon.dds", true).is_ok());
+        assert!(load_dds_texture(&io, "textures/sky/milky_way.dds", true).is_ok());
     }
 
     #[test]

@@ -274,6 +274,8 @@ pub(crate) fn build_env_and_aov_stages(
     prev_scene_mip_views: &[vk::ImageView],
     multiscatter_lut: &GpuImage,
     cloud_noise_3d: &GpuImage3D,
+    moon_tex: &GpuImage,
+    milky_way_tex: &GpuImage,
     froxel_raw: &GpuImage3D,
     froxel_integrated: &GpuImage3D,
     froxel_history: &GpuImage3D,
@@ -362,8 +364,10 @@ pub(crate) fn build_env_and_aov_stages(
             (8, DT::STORAGE_IMAGE),
             (9, DT::COMBINED_IMAGE_SAMPLER),
             (10, DT::COMBINED_IMAGE_SAMPLER),
+            (11, DT::COMBINED_IMAGE_SAMPLER),
+            (12, DT::COMBINED_IMAGE_SAMPLER),
         ],
-        0,
+        64,
         &sh.atmo_deferred_composite_spv,
         "main",
     )?;
@@ -382,6 +386,8 @@ pub(crate) fn build_env_and_aov_stages(
             (7, smp.nearest, gbuffer.rt2_normal.view),
             (9, smp.linear, multiscatter_lut.view),
             (10, smp.wrap, cloud_noise_3d.view),
+            (11, smp.linear, moon_tex.view),
+            (12, smp.wrap, milky_way_tex.view),
         ],
     );
 

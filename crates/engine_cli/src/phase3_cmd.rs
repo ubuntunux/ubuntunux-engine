@@ -272,9 +272,10 @@ pub fn run_phase3_bench(
             time_of_day_hours: 10.5,
             sun_direction: Vec3::new(0.42, 0.78, 0.45),
             sun_intensity: 1.15,
-            fog_density: 0.004,
+            fog_density: 0.002,
             ocean_enabled: false,
             sea_level_y: 0.0,
+            ..EnvironmentFrameState::default()
         },
         opaque_draws: forest_draws,
         transparent_draws: Vec::new(),
@@ -298,6 +299,7 @@ pub fn run_phase3_bench(
         fog_density: 0.006,
         ocean_enabled: true,
         sea_level_y: -0.2,
+        ..EnvironmentFrameState::default()
     };
     let prop_pkt = make_prop_packet(
         LookDevPostFxSettings {

@@ -18,10 +18,12 @@ use nalgebra::{Matrix4, Point3, Vector3};
 
 pub(crate) const CSM_RES: u32 = 2048;
 pub(crate) const CSM_LAYERS: u32 = 4;
-pub(crate) const DPSM_TILE: u32 = 256;
+pub(crate) const DPSM_TILE: u32 = crate::rhi_vk::stoneage_ultra_constants::DPSM_TILE_ULTRA;
+pub(crate) const DPSM_ACTIVE_LIGHTS: usize =
+    crate::rhi_vk::stoneage_ultra_constants::DPSM_LIGHT_COUNT_ULTRA;
 pub(crate) const DPSM_MAX_LIGHTS: usize = 8;
-pub(crate) const DPSM_W: u32 = DPSM_TILE * (DPSM_MAX_LIGHTS as u32); // 2048
-pub(crate) const DPSM_H: u32 = DPSM_TILE * 2; // 512
+pub(crate) const DPSM_W: u32 = DPSM_TILE * (DPSM_ACTIVE_LIGHTS as u32); // 2048
+pub(crate) const DPSM_H: u32 = DPSM_TILE * 2; // 1024
 
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -145,7 +147,7 @@ impl ShadowAtlasPass {
         enable_dpsm: bool,
         enable_contact: bool,
     ) -> ShadowUniformGpu {
-        let splits = [14.0_f32, 34.0, 78.0, 175.0];
+        let splits = crate::rhi_vk::stoneage_ultra_constants::CSM_SPLITS_ULTRA;
         let mut csm_vp = [[[0.0_f32; 4]; 4]; 4];
         let mut texel_sizes = [0.05_f32; 4];
         let light_dir = Vector3::new(sun_dir.x, sun_dir.y, sun_dir.z).normalize();
@@ -154,7 +156,8 @@ impl ShadowAtlasPass {
         } else {
             Vector3::y()
         };
-        let eye = Point3::from(light_dir * 120.0);
+        let eye =
+            Point3::from(light_dir * crate::rhi_vk::stoneage_ultra_constants::CSM_EYE_OFFSET_M);
         let lv = Matrix4::look_at_lh(&eye, &Point3::origin(), &up_ref);
 
         for i in 0..4 {
@@ -167,12 +170,19 @@ impl ShadowAtlasPass {
             let mut snapped_lv = lv;
             snapped_lv.m14 = snap_x;
             snapped_lv.m24 = snap_y;
-            let proj = ortho_lh_zo(-r, r, -r, r, 1.0, 340.0);
+            let proj = ortho_lh_zo(
+                -r,
+                r,
+                -r,
+                r,
+                1.0,
+                crate::rhi_vk::stoneage_ultra_constants::CSM_SHADOW_DEPTH_M,
+            );
             csm_vp[i] = mat4_to_cols(&(proj * snapped_lv));
         }
 
         let dpsm_count = if enable_dpsm {
-            lights.len().min(DPSM_MAX_LIGHTS)
+            lights.len().min(DPSM_ACTIVE_LIGHTS)
         } else {
             0
         };
@@ -301,7 +311,7 @@ impl ShadowAtlasPass {
             }
         }
 
-        let dpsm_cnt = u.shadow_flags[2].min(DPSM_MAX_LIGHTS as u32) as usize;
+        let dpsm_cnt = u.shadow_flags[2].min(DPSM_ACTIVE_LIGHTS as u32) as usize;
         let d_att = clear_depth_att(self.dpsm.layer_views[0]);
         let ri = vk::RenderingInfo::default()
             .render_area(vk::Rect2D {

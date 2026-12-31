@@ -198,8 +198,12 @@ impl GpuMesh {
 
 pub fn to_vk_format(format: TextureFormat) -> vk::Format {
     match format {
+        TextureFormat::R8Unorm => vk::Format::R8_UNORM,
+        TextureFormat::R32Float => vk::Format::R32_SFLOAT,
         TextureFormat::Rgba8Unorm => vk::Format::R8G8B8A8_UNORM,
         TextureFormat::Rgba8Srgb => vk::Format::R8G8B8A8_SRGB,
+        TextureFormat::Rgba16Float => vk::Format::R16G16B16A16_SFLOAT,
+        TextureFormat::Rgba32Float => vk::Format::R32G32B32A32_SFLOAT,
         TextureFormat::Bc1RgbaUnorm => vk::Format::BC1_RGBA_UNORM_BLOCK,
         TextureFormat::Bc1RgbaSrgb => vk::Format::BC1_RGBA_SRGB_BLOCK,
         TextureFormat::Bc3RgbaUnorm => vk::Format::BC3_UNORM_BLOCK,
