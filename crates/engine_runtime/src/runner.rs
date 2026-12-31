@@ -333,6 +333,7 @@ impl ApplicationHandler for WindowedHost<'_> {
             return;
         }
 
+        self.app.on_resize(self.width, self.height);
         self.window = Some(window);
         self.renderer = Some(renderer);
         self.start_instant = monotonic_now();
@@ -378,13 +379,11 @@ impl ApplicationHandler for WindowedHost<'_> {
                         );
                         return;
                     }
-                    if pressed && key == RuntimeKey::Escape {
-                        self.shutdown.request(ShutdownReason::UserEscape);
-                        event_loop.exit();
-                        return;
-                    }
                     self.app
                         .on_input(InputEvent::Key { key, pressed }, &self.shutdown);
+                    if self.shutdown.is_requested() {
+                        event_loop.exit();
+                    }
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -410,6 +409,9 @@ impl ApplicationHandler for WindowedHost<'_> {
                     },
                     &self.shutdown,
                 );
+                if self.shutdown.is_requested() {
+                    event_loop.exit();
+                }
             }
             WindowEvent::Resized(new_size) => {
                 if new_size.width == 0 || new_size.height == 0 {
