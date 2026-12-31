@@ -43,6 +43,7 @@ pub enum RuntimeKey {
     BracketRight,
     Space,
     ShiftLeft,
+    ShiftRight,
     ControlLeft,
     Escape,
     Backquote,
@@ -106,6 +107,7 @@ pub(crate) fn map_keycode(code: winit::keyboard::KeyCode) -> Option<RuntimeKey> 
         KeyCode::KeyM => Some(RuntimeKey::M),
         KeyCode::Space => Some(RuntimeKey::Space),
         KeyCode::ShiftLeft => Some(RuntimeKey::ShiftLeft),
+        KeyCode::ShiftRight => Some(RuntimeKey::ShiftRight),
         KeyCode::ControlLeft => Some(RuntimeKey::ControlLeft),
         KeyCode::Escape => Some(RuntimeKey::Escape),
         KeyCode::Backquote => Some(RuntimeKey::Backquote),
@@ -234,5 +236,26 @@ pub(crate) fn build_summary(
         validation_errors,
         validation_warnings,
         lifecycle_trace,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_keycode_covers_fly_cam_and_both_shifts() {
+        use winit::keyboard::KeyCode;
+        assert_eq!(map_keycode(KeyCode::KeyW), Some(RuntimeKey::W));
+        assert_eq!(map_keycode(KeyCode::KeyA), Some(RuntimeKey::A));
+        assert_eq!(map_keycode(KeyCode::KeyS), Some(RuntimeKey::S));
+        assert_eq!(map_keycode(KeyCode::KeyD), Some(RuntimeKey::D));
+        assert_eq!(map_keycode(KeyCode::KeyQ), Some(RuntimeKey::Q));
+        assert_eq!(map_keycode(KeyCode::KeyE), Some(RuntimeKey::E));
+        assert_eq!(map_keycode(KeyCode::ShiftLeft), Some(RuntimeKey::ShiftLeft));
+        assert_eq!(
+            map_keycode(KeyCode::ShiftRight),
+            Some(RuntimeKey::ShiftRight)
+        );
     }
 }
