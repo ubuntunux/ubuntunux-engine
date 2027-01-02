@@ -141,6 +141,7 @@ fn main() -> Result<()> {
                     install_signal_handler: true,
                     hot_reload_bridge: None,
                     display: engine_runtime::display::DisplayConfig::default(),
+                    ignore_os_input: run_mode == RunMode::Headless,
                 },
                 ShaderBinaryPair {
                     vertex_spirv: vs.spirv_words,
@@ -378,6 +379,7 @@ fn run_verify_e2e(out_dir: &Path) -> Result<()> {
             install_signal_handler: false,
             hot_reload_bridge: Some(bridge.clone()),
             display: engine_runtime::display::DisplayConfig::default(),
+            ignore_os_input: true,
         },
         ShaderBinaryPair {
             vertex_spirv: vs.spirv_words.clone(),

@@ -347,6 +347,11 @@ impl ApplicationHandler for WindowedHost<'_> {
                 self.shutdown.request(ShutdownReason::WindowClosed);
                 event_loop.exit();
             }
+            WindowEvent::Focused(_)
+            | WindowEvent::KeyboardInput { .. }
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::MouseInput { .. }
+                if self.config.ignore_os_input => {}
             WindowEvent::Focused(focused) => {
                 self.app
                     .on_input(InputEvent::FocusChanged { focused }, &self.shutdown);
@@ -499,6 +504,9 @@ impl ApplicationHandler for WindowedHost<'_> {
         _device_id: winit::event::DeviceId,
         event: winit::event::DeviceEvent,
     ) {
+        if self.config.ignore_os_input {
+            return;
+        }
         if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
             self.app.on_input(
                 InputEvent::MouseDelta {

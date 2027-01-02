@@ -234,6 +234,7 @@ pub struct InputAggregator {
     mouse_down: BTreeSet<MouseButtonKind>,
     pub mouse: RawMouseAccumulator,
     pub gamepad: GamepadPoller,
+    ignore_os_input: bool,
 }
 
 impl InputAggregator {
@@ -245,10 +246,23 @@ impl InputAggregator {
             mouse_down: BTreeSet::new(),
             mouse: RawMouseAccumulator::default(),
             gamepad: GamepadPoller::new(),
+            ignore_os_input: false,
+        }
+    }
+
+    pub fn set_ignore_os_input(&mut self, ignore: bool) {
+        self.ignore_os_input = ignore;
+        if ignore {
+            self.keys_down.clear();
+            self.mouse_down.clear();
+            self.mouse = RawMouseAccumulator::default();
         }
     }
 
     pub fn on_input_event(&mut self, event: InputEvent) {
+        if self.ignore_os_input {
+            return;
+        }
         match event {
             InputEvent::Key { key, pressed } => {
                 if pressed {
@@ -276,6 +290,16 @@ impl InputAggregator {
     }
 
     pub fn sample_frame(&mut self, tick: u64) -> InputFrame {
+        if self.ignore_os_input {
+            self.mouse = RawMouseAccumulator::default();
+            return InputFrame {
+                tick,
+                player_id: self.player_id,
+                move_xz: [0.0, 0.0],
+                aim_yaw_rad: 0.0,
+                buttons: 0,
+            };
+        }
         self.gamepad.poll();
         let mut mx = 0.0_f32;
         let mut mz = 0.0_f32;
@@ -359,5 +383,29 @@ mod tests {
         assert_ne!(frame.buttons & InputFrame::BTN_DODGE, 0);
         let mag = (frame.move_xz[0].powi(2) + frame.move_xz[1].powi(2)).sqrt();
         assert!(mag > 0.7 && mag <= 1.0001);
+    }
+
+    #[test]
+    fn ignore_os_input_blocks_keys_and_mouse_sampling() {
+        let mut agg = InputAggregator::new(2);
+        agg.on_input_event(InputEvent::Key {
+            key: RuntimeKey::W,
+            pressed: true,
+        });
+        agg.on_input_event(InputEvent::MouseDelta { dx: 40.0, dy: 10.0 });
+        agg.set_ignore_os_input(true);
+        agg.on_input_event(InputEvent::Key {
+            key: RuntimeKey::D,
+            pressed: true,
+        });
+        agg.on_input_event(InputEvent::MouseDelta { dx: 50.0, dy: 0.0 });
+        agg.gamepad.inject_synthetic_stick(1.0, 1.0);
+        agg.gamepad.inject_synthetic_button("south", true);
+        let frame = agg.sample_frame(7);
+        assert_eq!(frame.tick, 7);
+        assert_eq!(frame.player_id, 2);
+        assert_eq!(frame.move_xz, [0.0, 0.0]);
+        assert_eq!(frame.aim_yaw_rad, 0.0);
+        assert_eq!(frame.buttons, 0);
     }
 }

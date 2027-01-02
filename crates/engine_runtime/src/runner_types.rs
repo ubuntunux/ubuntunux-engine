@@ -154,6 +154,7 @@ pub struct LoopConfig {
     pub install_signal_handler: bool,
     pub hot_reload_bridge: Option<HotReloadBridge>,
     pub display: crate::display::DisplayConfig,
+    pub ignore_os_input: bool,
 }
 
 impl std::fmt::Debug for LoopConfig {
@@ -165,6 +166,7 @@ impl std::fmt::Debug for LoopConfig {
             .field("max_frames", &self.max_frames)
             .field("max_ticks", &self.max_ticks)
             .field("has_hot_reload_bridge", &self.hot_reload_bridge.is_some())
+            .field("ignore_os_input", &self.ignore_os_input)
             .finish()
     }
 }
@@ -184,6 +186,7 @@ impl Default for LoopConfig {
             install_signal_handler: true,
             hot_reload_bridge: None,
             display: crate::display::DisplayConfig::default(),
+            ignore_os_input: false,
         }
     }
 }
@@ -257,5 +260,10 @@ mod tests {
             map_keycode(KeyCode::ShiftRight),
             Some(RuntimeKey::ShiftRight)
         );
+    }
+
+    #[test]
+    fn loop_config_defaults_allow_os_input() {
+        assert!(!LoopConfig::default().ignore_os_input);
     }
 }
